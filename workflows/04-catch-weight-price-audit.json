@@ -1,5 +1,5 @@
 {
-  "name": "S2-SW03: Deterministic Catch-Weight Math & 90-Day Baseline Engine",
+  "name": "Catch-Weight Math & 90-Day Price Audit",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S2-SW03: Deterministic Catch-Weight Math and 90-Day Baseline Engine\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. 90-Day Rolling Baseline Lookup: Queries rolling 90-day normalized unit costs per vendor/SKU/UOM. Isolates baseline stats before deterministic math runs.\n2. Deterministic Catch-Weight Math and Anti-Hallucination Guard: qty_milli math (\u00b11c), credit-note (50.00)to-5000, footer check and \u00b15% variance. Math error sets hallucinationDetected=true and QUARANTINED_MATH_ERROR (no auto-fix).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Catch-Weight Math & 90-Day Price Audit\n\n### How it works\n\nPerforms deterministic invoice verification and price-creep detection using integer cents and milli-quantities (`qty_milli = Math.round(qty * 1000)`). After pulling the 90-day rolling normalized unit cost per SKU from `invoice_lines`, the JavaScript engine reconciles every line item within a plus-or-minus one-cent tolerance, converts parenthesized credit memos such as `(50.00)` into `-5000` cents, reconciles footer taxes and deposits, normalizes pack-size units, and flags bidirectional variance exceeding five percent. Any line math discrepancy sets `hallucinationDetected: true` and `QUARANTINED_MATH_ERROR` without auto-correcting extracted numbers, then saves an immutable snapshot to `invoice_audits`.\n\n### Setup\n\n1. Attach your PostgreSQL credential to `Fetch 90-Day Rolling Baseline` and `Save Immutable Audit Snapshot`.\n2. Ensure `invoice_lines` and `invoice_audits` tables are provisioned from `sql/schema.sql`.\n3. Copy this workflow ID into `Run Catch-Weight Price Audit` inside `01-invoice-intake-orchestrator.json`.\n\n### Customization\n\nAdjust the five-percent bidirectional variance threshold, the one-cent catch-weight rounding tolerance, or UOM conversion factors inside `Verify Catch-Weight and 5 Pct Math`.",
         "width": 592,
-        "height": 992
+        "height": 880
       }
     },
     {
@@ -43,7 +43,7 @@
         0
       ],
       "parameters": {
-        "content": "## 2. Deterministic Catch-Weight Math and Anti-Hallucination Guard\n\nqty_milli math (\u00b11c), credit-note (50.00)to-5000, footer check and \u00b15% variance. Math error sets hallucinationDetected=true and QUARANTINED_MATH_ERROR (no auto-fix).",
+        "content": "## 2. Deterministic Catch-Weight Math and Anti-Hallucination Guard\n\nqty_milli math (±1c), credit-note (50.00) to -5000, footer check and ±5% variance. Math error sets hallucinationDetected=true and QUARANTINED_MATH_ERROR (no auto-fix).",
         "width": 736,
         "height": 384,
         "color": 7
@@ -100,7 +100,7 @@
     },
     {
       "id": "9620830c-7d9a-48c4-a22a-0d2c8a09cffc",
-      "name": "Catch-Weight Math and 5 Pct Engine",
+      "name": "Verify Catch-Weight and 5 Pct Math",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -112,7 +112,7 @@
         "language": "javaScript",
         "jsCode": "const req = $('Receive Raw Extracted Invoice').first().json || {};\nconst raw = req.raw_invoice_json || {};\nconst baselines = $('Fetch 90-Day Rolling Baseline').all().map((i) => i.json || {});\nconst baseMap = {};\nfor (const b of baselines) {\n  if (b.sku) baseMap[String(b.sku).toUpperCase() + '|' + String(b.uom_norm || 'EA').toUpperCase()] = Number(b.baseline_unit_cost_cents || 0);\n}\nconst escFormula = (v) => (/^[=+\\-@]/.test(String(v || '')) ? \"'\" + String(v) : String(v || ''));\nconst parseCents = (v) => {\n  const s = String(v ?? '0').trim();\n  const isParenNeg = /^\\(.*\\)$/.test(s);\n  const cleaned = s.replace(/[$,()\\s]/g, '');\n  const num = Number(cleaned);\n  if (!Number.isFinite(num)) return 0;\n  const c = Math.round(num * 100);\n  return isParenNeg ? -Math.abs(c) : c;\n};\nconst vendorNorm = String(raw.vendor || 'UNKNOWN').trim().toUpperCase();\nconst invoiceNo = escFormula(String(raw.invoice_no || 'UNKNOWN').trim());\nconst invoiceDate = String(raw.invoice_date || new Date().toISOString().slice(0, 10));\nconst logicalKey = vendorNorm + '|' + invoiceNo + '|' + invoiceDate;\nconst lines = Array.isArray(raw.lines) ? raw.lines : [];\nlet sumLinesCents = 0;\nlet hallucinationDetected = false;\nconst discrepancies = [];\nconst normalizedLines = [];\nfor (const ln of lines) {\n  const qtyFloat = Number(String(ln.qty_str ?? ln.qty ?? 0).replace(/[,\\s]/g, ''));\n  const qtyMilli = Math.round(qtyFloat * 1000);\n  const unitPriceCents = parseCents(ln.unit_price_str ?? ln.unit_price);\n  const lineTotalCents = parseCents(ln.line_total_str ?? ln.line_total);\n  const expectedLineCents = Math.round((qtyMilli * unitPriceCents) / 1000);\n  const mathDeltaCents = Math.abs(expectedLineCents - lineTotalCents);\n  sumLinesCents += lineTotalCents;\n  const uomNorm = String(ln.uom || 'EA').trim().toUpperCase();\n  const packSize = Math.max(1, Number(ln.pack_size || 1));\n  const normalizedUnitCostCents = Math.round(unitPriceCents / packSize);\n  const skuClean = escFormula(String(ln.sku || 'UNKNOWN').trim().toUpperCase());\n  if (mathDeltaCents > 1) {\n    hallucinationDetected = true;\n    discrepancies.push({ type: 'MATH_HALLUCINATION', sku: skuClean, qty_milli: qtyMilli, unit_price_cents: unitPriceCents, extracted_line_total_cents: lineTotalCents, expected_line_total_cents: expectedLineCents, delta_cents: mathDeltaCents });\n  }\n  const baseCost = baseMap[skuClean + '|' + uomNorm] ?? Number(ln.baseline_unit_cost_cents || 0);\n  let variancePct = null;\n  if (baseCost > 0) {\n    variancePct = Number((((normalizedUnitCostCents - baseCost) / baseCost) * 100).toFixed(2));\n    if (Math.abs(variancePct) > 5) {\n      discrepancies.push({ type: variancePct > 0 ? 'PRICE_CREEP_UP' : 'PRICE_DROP_ANOMALY', sku: skuClean, uom_norm: uomNorm, baseline_unit_cost_cents: baseCost, normalized_unit_cost_cents: normalizedUnitCostCents, variance_pct: variancePct });\n    }\n  }\n  normalizedLines.push({ sku: skuClean, uom_norm: uomNorm, qty_milli: qtyMilli, unit_price_cents: unitPriceCents, normalized_unit_cost_cents: normalizedUnitCostCents, line_total_cents: lineTotalCents, variance_pct: variancePct });\n}\nconst taxCents = parseCents(raw.tax_str ?? raw.tax);\nconst feesCents = parseCents(raw.fees_str ?? raw.fees);\nconst depositCents = parseCents(raw.deposit_str ?? raw.deposit);\nconst grandTotalCents = parseCents(raw.grand_total_str ?? raw.grand_total);\nconst expectedGrandCents = sumLinesCents + taxCents + feesCents + depositCents;\nif (Math.abs(expectedGrandCents - grandTotalCents) > 1) {\n  hallucinationDetected = true;\n  discrepancies.push({ type: 'FOOTER_RECONCILIATION_ERROR', expected_grand_cents: expectedGrandCents, extracted_grand_cents: grandTotalCents });\n}\nlet status = 'AUTO_APPROVED';\nif (hallucinationDetected) status = 'QUARANTINED_MATH_ERROR';\nelse if (discrepancies.length > 0) status = 'NEEDS_REVIEW';\nreturn [{ json: { logical_key: logicalKey, binary_hash: req.binary_hash || '', drive_url: req.drive_url || '', vendor_norm: vendorNorm, invoice_no: invoiceNo, invoice_date: invoiceDate, grand_total_cents: grandTotalCents, hallucinationDetected, status, discrepancies, normalized_lines: normalizedLines, raw_llm_json: raw } }];"
       },
-      "notes": "Why Code: Deterministic qty_milli fixed-point catch-weight arithmetic (\u00b11c tolerance), credit-note (50.00)->-5000 parsing, footer fee/tax/deposit reconciliation, pack-size UOM normalization, bidirectional \u00b15% 90d baseline check, formula-injection escaping, and strict anti-hallucination quarantine (never auto-corrects LLM numbers)."
+      "notes": "Deterministic qty_milli fixed-point catch-weight arithmetic (±1c tolerance), credit-note (50.00)->-5000 parsing, footer fee/tax/deposit reconciliation, pack-size UOM normalization, bidirectional ±5% 90d baseline check, formula-injection escaping, and strict anti-hallucination quarantine (never auto-corrects LLM numbers)."
     },
     {
       "id": "4fd56143-c34e-4b53-b588-470a32ee9a82",
@@ -127,7 +127,7 @@
         "operation": "executeQuery",
         "query": "INSERT INTO invoice_audits (logical_key, raw_llm_json, discrepancies_json, status) VALUES ($1, $2::jsonb, $3::jsonb, $4) ON CONFLICT (logical_key) DO UPDATE SET discrepancies_json = EXCLUDED.discrepancies_json, status = EXCLUDED.status, updated_at = NOW() RETURNING logical_key, status;",
         "options": {
-          "queryReplacement": "={{ [$('Catch-Weight Math and 5 Pct Engine').item.json.logical_key, JSON.stringify($('Catch-Weight Math and 5 Pct Engine').item.json.raw_llm_json), JSON.stringify($('Catch-Weight Math and 5 Pct Engine').item.json.discrepancies), $('Catch-Weight Math and 5 Pct Engine').item.json.status === 'AUTO_APPROVED' ? 'AUTO_APPROVED' : ($('Catch-Weight Math and 5 Pct Engine').item.json.hallucinationDetected ? 'QUARANTINED_MATH_ERROR' : 'PENDING_REVIEW')] }}"
+          "queryReplacement": "={{ [$('Verify Catch-Weight and 5 Pct Math').item.json.logical_key, JSON.stringify($('Verify Catch-Weight and 5 Pct Math').item.json.raw_llm_json), JSON.stringify($('Verify Catch-Weight and 5 Pct Math').item.json.discrepancies), $('Verify Catch-Weight and 5 Pct Math').item.json.status === 'AUTO_APPROVED' ? 'AUTO_APPROVED' : ($('Verify Catch-Weight and 5 Pct Math').item.json.hallucinationDetected ? 'QUARANTINED_MATH_ERROR' : 'PENDING_REVIEW')] }}"
         }
       },
       "retryOnFail": true,
@@ -151,43 +151,43 @@
             {
               "id": "lk",
               "name": "logical_key",
-              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.logical_key }}",
+              "value": "={{ $('Verify Catch-Weight and 5 Pct Math').item.json.logical_key }}",
               "type": "string"
             },
             {
               "id": "vn",
               "name": "vendor_norm",
-              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.vendor_norm }}",
+              "value": "={{ $('Verify Catch-Weight and 5 Pct Math').item.json.vendor_norm }}",
               "type": "string"
             },
             {
               "id": "st",
               "name": "status",
-              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.status }}",
+              "value": "={{ $('Verify Catch-Weight and 5 Pct Math').item.json.status }}",
               "type": "string"
             },
             {
               "id": "hd",
               "name": "hallucinationDetected",
-              "value": "={{ Boolean($('Catch-Weight Math and 5 Pct Engine').item.json.hallucinationDetected) }}",
+              "value": "={{ Boolean($('Verify Catch-Weight and 5 Pct Math').item.json.hallucinationDetected) }}",
               "type": "boolean"
             },
             {
               "id": "gt",
               "name": "grand_total_cents",
-              "value": "={{ Number($('Catch-Weight Math and 5 Pct Engine').item.json.grand_total_cents) }}",
+              "value": "={{ Number($('Verify Catch-Weight and 5 Pct Math').item.json.grand_total_cents) }}",
               "type": "number"
             },
             {
               "id": "ds",
               "name": "discrepancies",
-              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.discrepancies }}",
+              "value": "={{ $('Verify Catch-Weight and 5 Pct Math').item.json.discrepancies }}",
               "type": "array"
             },
             {
               "id": "nl",
               "name": "normalized_lines",
-              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.normalized_lines }}",
+              "value": "={{ $('Verify Catch-Weight and 5 Pct Math').item.json.normalized_lines }}",
               "type": "array"
             }
           ]
@@ -211,14 +211,14 @@
       "main": [
         [
           {
-            "node": "Catch-Weight Math and 5 Pct Engine",
+            "node": "Verify Catch-Weight and 5 Pct Math",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Catch-Weight Math and 5 Pct Engine": {
+    "Verify Catch-Weight and 5 Pct Math": {
       "main": [
         [
           {
@@ -243,8 +243,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false

@@ -1,82 +1,68 @@
-# Multi-Vendor Restaurant Supplier Invoice & Food-Cost Price-Creep Guard (n8n + Postgres)
+# Restaurant Supplier Invoice & Food-Cost Price-Creep Guard (n8n)
 
-Automates supplier invoice ingestion, catch-weight math verification, and 90-day unit-cost price-creep detection for a 2-location restaurant group processing 25–35 invoices per week across Gmail, WhatsApp Business Cloud, Google Drive, Vision LLM, Slack, Google Sheets, and PostgreSQL. Keeps AI strictly limited to transcribing raw PDF/photo strings and drafting Gmail dispute drafts (never auto-sent) while deterministic JavaScript and Postgres run fixed-point math, anti-hallucination checks, and owner approval locks.
+Automated supplier invoice auditing and food-cost variance detection built for a 2-location neighborhood restaurant group processing 25–35 vendor invoices per week. Connects Gmail, WhatsApp Business Cloud, Google Drive, Vision/OpenAI, PostgreSQL 14+, Google Sheets, and Slack to eliminate 4–6 hours/week of manual entry and catch $6.8k–$11.3k/year in silent vendor price creep, shrinkflation, and misapplied credit memos.
 
-## The Problem This Solves
+## Why This Pipeline Exists
 
-A 2-location restaurant group typically receives 25 to 35 supplier invoices a week—some as clean PDFs emailed to an AP inbox, others as crumpled thermal delivery slips photographed on WhatsApp by kitchen managers at 6 AM. Auditing those manually takes 4 to 6 hours a week, so most operators stop checking line-item prices and only look at the invoice total.
+Kitchen managers receive invoices as a messy mix of distributor PDFs emailed to accounting and wrinkled delivery sheets photographed on the loading dock over WhatsApp. Manual spreadsheet entry missed gradual 7%–14% per-pound protein price creep, case-pack shrinkflation, and credit memos printed as `(50.00)` instead of `-50.00`. Full restaurant ERP platforms ($350+/month per location) added more data-entry overhead than they saved, while naive OCR scripts silently invented math when a greasy photo blurred a digit.
 
-That blind spot quietly leaks $6,800 to $11,300 per year through four recurring issues:
-- **Silent vendor price creep:** A protein or produce SKU creeps up 6%–14% over two months without a price-change notice.
-- **Shrinkflation via pack-size changes:** The case price stays flat, but the pack drops from `40 lb` to `35 lb`, raising true per-pound food cost.
-- **Catch-weight rounding and misapplied credit memos:** Variable-weight deliveries (`42.35 lb x $11.49`) or parenthesized credits `(50.00)` get keyed as positive charges or miscalculated.
-- **Duplicate billing and revised invoices:** The same PDF gets forwarded twice, or a supplier sends a revised invoice under the same invoice number.
+## Architecture Overview
 
-Restaurant AP SaaS platforms ($300–$500/month per location) still struggle with WhatsApp photo intake and lock historical unit-cost baselines inside proprietary portals. This workflow suite archives every raw file untouched in Google Drive, verifies every line item in PostgreSQL, and flags only genuine discrepancies to the owner.
+![Restaurant Invoice Guard Orchestrator](assets/01-orchestrator-overview.png)
 
-## System Architecture
-
-![Restaurant Invoice Price Guard Architecture Overview](assets/01-architecture-overview.png)
-
-| Workflow | Role | Trigger / Invocation |
+| Workflow File | Display Name | Role |
 |---|---|---|
-| `MW00` — `MW00-restaurant-invoice-guard-orchestrator.json` | Polls the AP Gmail inbox and verifies raw-body Meta `X-Hub-Signature-256` WhatsApp webhooks (`200 OK`), splits multi-attachment emails, runs `SW01` -> `SW02` -> `SW01` -> `SW03`, and routes clean invoices to Postgres/Sheets or exceptions to `SW04`. | Gmail Trigger (5m) + Webhook `POST /webhook/whatsapp-invoice-intake` |
-| `SW01` — `SW01-invoice-ingestion-two-layer-dedupe-gate.json` | Runs two phases: `PRE_EXTRACTION` drops `<25KB` email logos, archives untouched originals in Google Drive (`convertToGoogleDocument: false`), and dedupes by binary SHA-256; `POST_EXTRACTION` checks logical `(vendor, invoice_no, date)` and flags revised invoices. | Sub-workflow (`MW00`) |
-| `SW02` — `SW02-vision-invoice-extractor-manual-queue-fallback.json` | Rejects `>10`-page packets to a `Manual_Review_Queue` folder, calls Vision LLM with a raw-string line-item schema (45s timeout, 3 retries), and strips bank/card strings before returning. | Sub-workflow (`MW00`) |
-| `SW03` — `SW03-deterministic-catch-weight-math-90d-baseline.json` | Queries the 90-day rolling normalized unit-cost baseline from Postgres, runs `qty_milli = Math.round(qty * 1000)` fixed-point math (±1 cent tolerance), parses `(50.00)` credits, reconciles footer taxes/fees/deposits, checks bidirectional ±5% variance, and quarantines math mismatches. | Sub-workflow (`MW00`) |
-| `SW04` — `SW04-owner-hitl-draft-only-vendor-dispute.json` | Sends discrepancy cards to WhatsApp/Slack/Gmail, verifies signed owner action webhooks, acquires an atomic `PENDING_REVIEW -> RESOLVED` lock, and creates Gmail **Drafts** for vendor disputes (never auto-sends). | Sub-workflow (`MW00`) + Webhook `POST /webhook/invoice-owner-action` |
-| `SW05` — `SW05-global-error-handler-daily-watchdog.json` | Captures pipeline errors with SHA-256 fingerprinting and 60-minute cooldown, plus a daily `07:00` watchdog that alerts only if >24 hours pass with zero healthy runs. | Error Trigger + Daily 07:00 Schedule |
+| `workflows/01-invoice-intake-orchestrator.json` | Restaurant Invoice Guard — Intake Orchestrator | Polls Gmail every 5 min, verifies WhatsApp `X-Hub-Signature-256` webhooks, splits attachments, and logs approved invoices + heartbeat |
+| `workflows/02-archive-and-dedupe-gate.json` | Invoice Archive & Two-Layer Dedupe Gate | Rejects <25KB logos, archives raw binaries to Drive, enforces binary SHA-256 (`PRE_EXTRACTION`) and logical-key (`POST_EXTRACTION`) dedupe |
+| `workflows/03-vision-line-item-extractor.json` | Vision Invoice Extractor & Manual Queue | Enforces `<= 10` page cap, extracts raw-string line items (`45s` timeout, 3 retries), strips card/bank digits, routes failures to Drive manual queue |
+| `workflows/04-catch-weight-price-audit.json` | Catch-Weight Math & 90-Day Price Audit | Runs `qty_milli` catch-weight math (±1¢), credit-memo sign parsing, UOM normalization, and bidirectional ±5% 90-day baseline checks |
+| `workflows/05-owner-review-and-dispute-drafts.json` | Owner Exception Review & Vendor Dispute Drafts | Sends Slack/WhatsApp exception cards, locks signed owner decisions atomically, and saves vendor disputes strictly as Gmail Drafts |
+| `workflows/06-error-alerts-and-daily-watchdog.json` | Invoice Pipeline Error Handler & Daily Watchdog | Enforces 60-min error cooldown and checks `restaurant_invoice_guard` daily at 7:00 AM for >24h ingestion silence |
 
-## Where AI Stops & Deterministic Code Takes Over
+## Strict Separation: Vision Transcription vs. Ledger Math
 
-| Vision / LLM Responsibility (`SW02` & `SW04` Draft Copy) | Deterministic Code + PostgreSQL (`SW01`, `SW03`, `SW04`, `MW00`) |
+| Vision / LLM Scope | JavaScript & PostgreSQL Scope |
 |---|---|
-| Transcribing PDFs and kitchen photos into raw string line items (`qty_raw`, `uom_raw`, `unit_price_raw`, `line_total_raw`) | Filtering `<25KB` email signature logos and hashing raw binaries (SHA-256) before spending any Vision tokens |
-| Drafting a concise vendor dispute email saved strictly to Gmail Drafts | Running `qty_milli` fixed-point catch-weight math (±1 cent) and credit-note sign parsing (`(50.00) -> -5000`) |
-| — | Enforcing the **1-Equation / 3-Unknowns Anti-Hallucination Rule**: any math mismatch sets `hallucinationDetected: true` and `QUARANTINED_MATH_ERROR` without auto-correcting extracted numbers |
-| — | Normalizing pack-size UOMs and checking bidirectional `|variancePct| > 5%` against the 90-day Postgres rolling baseline |
-| — | Escaping spreadsheet formula prefixes (`^[=+\-@]`) and locking owner review actions atomically |
+| Transcribing supplier PDFs and kitchen photos into raw string JSON fields | Rejecting <25KB signature images and deduplicating by binary SHA-256 and `(vendor_norm, invoice_no, invoice_date)` |
+| Drafting polite vendor dispute emails saved only to Gmail Drafts | Fixed-point catch-weight arithmetic (`qty_milli = Math.round(qty * 1000)` with ±1¢ tolerance) and credit-note `(50.00) -> -5000` parsing |
+| — | Footer fee/tax/deposit reconciliation, pack-size UOM normalization, and 90-day rolling ±5% variance detection |
+| — | Quarantining any line-item arithmetic mismatch (`hallucinationDetected: true`, `QUARANTINED_MATH_ERROR`) with zero auto-correction |
 
-## Walkthrough With Workflow Overviews
+## Sub-Workflow Highlights
 
-### 1. Vision Invoice Extractor & Manual Queue Fallback (`SW02`)
+### Vision Invoice Extractor & Manual Queue (`03-vision-line-item-extractor.json`)
 
-![Vision Invoice Extractor and Manual Queue Fallback Overview](assets/02-stage-intake-guardrail.png)
+![Vision Invoice Extractor and Manual Queue](assets/02-vision-extractor-fallback.png)
 
-After `MW00` and `SW01` verify WhatsApp `X-Hub-Signature-256` signatures, drop <25KB logos, and run two-layer binary/logical deduplication, `SW02` checks `pages <= 10` and transcribes PDFs or kitchen photos into raw-string JSON line items (`45s` timeout, 3 retries, dedicated error output). Bank and card patterns are scrubbed before anything leaves the stage, and oversized or unreadable documents route to `Manual_Review_Queue` in Google Drive with an alert instead of guessing.
+Documents over 10 pages or illegible kitchen photos never stall the pipeline or fabricate numbers. After `02-archive-and-dedupe-gate.json` archives the unmodified file to Google Drive and confirms it is not a duplicate, the extractor transcribes raw strings with three retries and scrubs bank/card patterns before passing data onward. Failures drop directly into `Manual_Review_Queue` with an owner alert.
 
-### 2. Deterministic Catch-Weight Math & 90-Day Baseline Engine (`SW03`)
+### Catch-Weight Math & 90-Day Price Audit (`04-catch-weight-price-audit.json`)
 
-![Deterministic Catch-Weight Math and 90-Day Baseline Engine](assets/03-stage-deterministic-engine.png)
+![Catch-Weight Math and 90-Day Price Audit](assets/03-catch-weight-price-audit.png)
 
-`SW03` pulls the 90-day rolling normalized unit cost for each SKU from `invoice_lines`, then verifies every extracted line item in integer cents and milli-quantities (`qty_milli`). If a Vision model misreads `qty: 3` at `$19.99` as `$65.00`, the engine refuses to guess which number is wrong—it sets `hallucinationDetected: true`, writes an immutable snapshot to `invoice_audits`, and quarantines the invoice for human eyes.
+Because one equation (`qty × unit_price = line_total`) has three unknowns, a Vision misread (such as `3 × $19.99 = $65.00`) can never be safely guessed by code or an LLM. Any mismatch beyond ±1¢ immediately sets `QUARANTINED_MATH_ERROR`, writes an immutable snapshot to `invoice_audits`, and hands the invoice to the owner. Valid catch-weight lines (e.g., `42.35 lb × $11.49 = $486.60`) are compared against the 90-day rolling normalized unit cost in `invoice_lines`.
 
-### 3. Owner HITL & Draft-Only Vendor Dispute (`SW04`)
+### Owner Exception Review & Vendor Dispute Drafts (`05-owner-review-and-dispute-drafts.json`)
 
-![Owner HITL and Draft-Only Vendor Dispute](assets/04-stage-hitl-approval.png)
+![Owner Exception Review and Vendor Dispute Drafts](assets/04-owner-review-dispute-drafts.png)
 
-Flagged invoices (`NEEDS_REVIEW` or `QUARANTINED_MATH_ERROR`) trigger an exception card with exact line-item deltas. When the owner clicks Approve, Draft Dispute, or Quarantine, `SW04` verifies the signed callback and atomically locks the audit row (`PENDING_REVIEW -> RESOLVED`). Choosing `draft_dispute` generates a Gmail Draft for the owner to review and hit Send manually—no automated email ever goes directly to a supplier.
+Flagged variances and math quarantines send an interactive exception card plus a WhatsApp ping. Signed owner callbacks return `200 OK` immediately and lock the audit row (`PENDING_REVIEW -> RESOLVED`) in PostgreSQL. Selecting `draft_dispute` prepares a Gmail Draft for the owner to review and hit Send manually—no automated email ever leaves for a supplier unreviewed.
 
-## Setup & Safe Testing (Mock Data First)
+## Installation & Dry-Run Steps
 
-1. **Apply the PostgreSQL schema:**
+1. **Initialize PostgreSQL 14+:**
    ```bash
    psql "$DATABASE_URL" -f sql/schema.sql
    ```
-   Creates `invoice_ledger`, `invoice_lines`, `invoice_audits`, `error_cooldowns`, and `pipeline_heartbeats`.
-2. **Import sub-workflows first, then `MW00`:**
-   Import `workflows/SW01-*.json` through `workflows/SW05-*.json`, record their n8n workflow IDs, then import `workflows/MW00-*.json`.
-3. **Replace workflow ID placeholders & wire Error Workflow:**
-   Replace every `REPLACE_WITH_S2_SW0X_WORKFLOW_ID` token in `MW00` and attach `S2-SW05` as the Error Workflow in Settings for `MW00` and `SW01`–`SW04`.
-4. **Bind credentials:**
-   Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials. Keep `MW00` and `SW01`–`SW04` **inactive** during testing.
-5. **Run safe mock-data dry runs:**
-   Pin synthetic payloads on the trigger nodes with external sends disabled:
-   - **Valid catch-weight price creep:** `42.35 lb x $11.49 = $486.60` (+11.2% above 90-day baseline) -> passes math check, flags `NEEDS_REVIEW`, and routes to `SW04`.
-   - **Adversarial Vision hallucination:** `qty: 3`, `unit_price: "19.99"`, `line_total: "65.00"` -> triggers `hallucinationDetected: true` and `QUARANTINED_MATH_ERROR` with zero auto-overwrite.
+   Provisions `invoice_ledger`, `invoice_lines`, `invoice_audits`, `error_cooldowns`, and `pipeline_heartbeats`.
+2. **Import workflows `02`–`06` before `01`:**
+   Import `workflows/02-*.json` through `workflows/06-*.json`, replace the `REPLACE_WITH_*_WORKFLOW_ID` tokens inside `workflows/01-invoice-intake-orchestrator.json`, and assign `06-error-alerts-and-daily-watchdog.json` as Error Workflow on `01`–`05`.
+3. **Configure credentials & placeholders:**
+   Set your Drive folder IDs (`REPLACE_WITH_ARCHIVE_FOLDER_ID`, `REPLACE_WITH_MANUAL_QUEUE_FOLDER_ID`), Google Sheet ID (`REPLACE_WITH_SHEET_ID`), and alert email addresses, then attach Gmail, WhatsApp, Drive, Vision/OpenAI, Slack, SMTP, and PostgreSQL credentials.
+4. **Validate with sample invoices before enabling triggers:**
+   Keep `01`–`05` inactive while pinning a catch-weight protein invoice (+11% variance) and an intentional math-mismatch payload to confirm `NEEDS_REVIEW` and `QUARANTINED_MATH_ERROR` routing without touching live sheets or email.
 
-## Notes
+## Implementation Notes
 
-- Built for n8n (`executionOrder: "v1"`) and PostgreSQL 14+.
-- All exported workflow JSONs use placeholder credentials and workflow IDs; no live tokens or personal addresses are present.
-- MIT License.
+- Both `01-invoice-intake-orchestrator.json` and `06-error-alerts-and-daily-watchdog.json` share the `restaurant_invoice_guard` heartbeat key in `pipeline_heartbeats`.
+- All exported workflow JSONs have credentials, instance metadata, and webhook IDs stripped.

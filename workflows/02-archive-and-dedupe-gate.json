@@ -1,5 +1,5 @@
 {
-  "name": "S2-SW01: Invoice Ingestion & Two-Layer Dedupe Gate",
+  "name": "Invoice Archive & Two-Layer Dedupe Gate",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S2-SW01: Invoice Ingestion and Two-Layer Dedupe Gate\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Phase Router (Passthrough Binary): Supports PRE_EXTRACTION (binary) and POST_EXTRACTION (logical). Rejects <25KB logos, signatures, promos, and menus.\n2. Pre-Extraction Archive and Binary SHA-256 Dedupe: Extracts PDF page count + archives immutable raw PDF to Drive. Hashes binary buffer directly via Crypto node and checks Postgres.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Invoice Archive & Two-Layer Dedupe Gate\n\n### How it works\n\nProtects downstream Vision API calls and the invoice ledger from logos, menus, and duplicate vendor submissions using two phases controlled by `gatePhase`. In `PRE_EXTRACTION`, files under 25KB are rejected immediately, PDF text and page counts are inspected, raw binaries are archived unmodified to Google Drive (`convertToGoogleDocument: false`), and a SHA-256 binary hash is checked against `invoice_ledger`. In `POST_EXTRACTION`, the normalized `(vendor_norm, invoice_no, invoice_date)` logical key is checked to catch revised or re-scanned invoices with different binary hashes before math auditing runs.\n\n### Setup\n\n1. Attach Google Drive and PostgreSQL credentials; replace `REPLACE_WITH_ARCHIVE_FOLDER_ID` in `Archive Raw Invoice to Drive`.\n2. Confirm `invoice_ledger` has unique constraints on both `binary_hash` and `logical_key`.\n3. Copy this workflow ID into both `Run Pre-Extract Dedupe Gate` and `Run Post-Extract Dedupe Gate` inside `01-invoice-intake-orchestrator.json`.\n\n### Customization\n\nTune the 25KB attachment size floor in `Valid Invoice Over 25KB`, change the Drive archive folder path, or adjust revised-invoice handling rules in `Layer 2 Logical Key Check`.",
         "width": 592,
-        "height": 976
+        "height": 880
       }
     },
     {
@@ -64,7 +64,7 @@
     },
     {
       "id": "d147068b-bf30-43c6-a6f3-aa1444994758",
-      "name": "Route Pre vs POST Gate",
+      "name": "Route Pre vs Post Extraction",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
@@ -213,7 +213,7 @@
         "folderId": {
           "__rl": true,
           "mode": "id",
-          "value": "SANDBOX_INVOICE_ARCHIVE_FOLDER"
+          "value": "REPLACE_WITH_INVOICE_ARCHIVE_FOLDER"
         },
         "options": {
           "simplifyOutput": true,
@@ -372,14 +372,14 @@
       "main": [
         [
           {
-            "node": "Route Pre vs POST Gate",
+            "node": "Route Pre vs Post Extraction",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route Pre vs POST Gate": {
+    "Route Pre vs Post Extraction": {
       "main": [
         [
           {
@@ -480,8 +480,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false

@@ -1,5 +1,5 @@
 {
-  "name": "S2-MW00: Restaurant Invoice Guard Orchestrator",
+  "name": "Restaurant Invoice Guard — Intake Orchestrator",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S2-MW00: Restaurant Invoice Guard Orchestrator\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Multi-Channel Ingestion and Meta Signature Gate: Polls supplier Gmail inbox (5m) and verifies Meta X-Hub-Signature-256 webhook. Normalizes envelopes and splits multi-attachment emails cleanly.\n2. Two-Layer Dedupe and Vision Transcription (AI Boundary): SW01 Pre-Gate archives raw PDF to Drive and SHA-256 dedupes. SW02 transcribes <=10pg PDFs/photos; SW01 Post-Gate flags revised invoices.\n3. Deterministic Catch-Weight Engine: SW03 validates qty_milli math (\u00b11c) and \u00b15% 90d baseline. Quarantines math errors (zero auto-fix).\n4. Ledger Sync vs Owner HITL Dispute: AUTO_APPROVED logs to Postgres + Sheets PUT summary. Flagged/quarantined invoices route to SW04 (draft-only dispute).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Restaurant Invoice Guard — Intake Orchestrator\n\n### How it works\n\nCollects supplier invoices from two channels: a five-minute Gmail poll for vendor PDF attachments and a WhatsApp Business webhook (`POST /webhook/whatsapp-invoice-intake`) for kitchen delivery photos. WhatsApp requests pass raw-body `X-Hub-Signature-256` verification and return `200 OK` immediately before media normalization. Each attachment is split and routed through pre-extraction deduplication, Vision line-item transcription, post-extraction logical-key deduplication, and catch-weight math plus 90-day price-creep auditing. Clean invoices write directly to `invoice_ledger` and append a summary row to Google Sheets while updating the `restaurant_invoice_guard` heartbeat; flagged or quarantined invoices route to owner exception review.\n\n### Setup\n\n1. Apply `sql/schema.sql` to PostgreSQL 14+ before importing workflows.\n2. Import workflows `02` through `06`, paste their n8n IDs into the five Execute Sub-Workflow nodes, and attach workflow `06` as Error Workflow.\n3. Connect Gmail, Meta WhatsApp HMAC secret, PostgreSQL, and Google Sheets credentials; replace `REPLACE_WITH_SHEET_ID` in `Append Food-Cost Summary Sheet`.\n\n### Customization\n\nAdjust the Gmail polling frequency in `Poll Supplier Invoices 5m`, change the food-cost summary tab range in `Append Food-Cost Summary Sheet`, or add supplier email filters on the Gmail trigger.",
         "width": 592,
-        "height": 1056
+        "height": 912
       }
     },
     {
@@ -43,7 +43,7 @@
         0
       ],
       "parameters": {
-        "content": "## 2. Two-Layer Dedupe and Vision Transcription (AI Boundary)\n\nSW01 Pre-Gate archives raw PDF to Drive and SHA-256 dedupes. SW02 transcribes <=10pg PDFs/photos; SW01 Post-Gate flags revised invoices.",
+        "content": "## 2. Two-Layer Dedupe and Vision Transcription (AI Boundary)\n\nPre-extraction gate archives raw PDFs to Drive and deduplicates via SHA-256. Vision transcribes <=10-page docs; post-extraction flags revised invoices.",
         "width": 1248,
         "height": 608,
         "color": 7
@@ -59,7 +59,7 @@
         688
       ],
       "parameters": {
-        "content": "## 3. Deterministic Catch-Weight Engine\n\nSW03 validates qty_milli math (\u00b11c) and \u00b15% 90d baseline. Quarantines math errors (zero auto-fix).",
+        "content": "## 3. Deterministic Catch-Weight Engine\n\nPrice audit validates qty_milli math (±1c) and ±5% 90-day baseline. Quarantines math errors with zero auto-fix.",
         "width": 480,
         "height": 608,
         "color": 7
@@ -75,7 +75,7 @@
         688
       ],
       "parameters": {
-        "content": "## 4. Ledger Sync vs Owner HITL Dispute\n\nAUTO_APPROVED logs to Postgres + Sheets PUT summary. Flagged/quarantined invoices route to SW04 (draft-only dispute).",
+        "content": "## 4. Ledger Sync vs Owner HITL Dispute\n\nAUTO_APPROVED logs to Postgres + Sheets PUT summary. Flagged or quarantined invoices route to owner review (draft-only dispute).",
         "width": 480,
         "height": 608,
         "color": 7
@@ -83,7 +83,7 @@
     },
     {
       "id": "a4a3e84c-a21e-5e1e-8fbd-0c7741b4864f",
-      "name": "Critical Guardrail Note",
+      "name": "Critical Guardrail",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -91,9 +91,9 @@
         -208
       ],
       "parameters": {
-        "content": "### Critical Guardrail\n\nKeep `Hash Meta Raw Signature` active and verified before enabling production triggers so unverified payloads or duplicate mutations never execute.",
-        "width": 400,
-        "height": 144,
+        "content": "## Critical Guardrail\n\nPreserve `Valid X-Hub-Signature-256` on the raw WhatsApp request body so forged kitchen-photo webhooks are rejected with `401` before Drive archival.",
+        "width": 432,
+        "height": 160,
         "color": 3
       }
     },
@@ -339,7 +339,7 @@
     },
     {
       "id": "89d3e686-d1a0-4664-aba5-9e4d08812a13",
-      "name": "Run Pre-Extract Dedupe SW01",
+      "name": "Run Pre-Extract Dedupe Gate",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
@@ -351,7 +351,7 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "REPLACE_WITH_S2_SW01_WORKFLOW_ID"
+          "value": "REPLACE_WITH_DEDUPE_GATE_WORKFLOW_ID"
         },
         "mode": "once"
       }
@@ -391,7 +391,7 @@
     },
     {
       "id": "658d73a6-562f-4d1a-9673-428ed05c6a0d",
-      "name": "Run Vision Extractor SW02",
+      "name": "Extract Invoice Line Items",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
@@ -403,14 +403,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "REPLACE_WITH_S2_SW02_WORKFLOW_ID"
+          "value": "REPLACE_WITH_VISION_EXTRACTOR_WORKFLOW_ID"
         },
         "mode": "once"
       }
     },
     {
       "id": "5ef0651f-058b-4bd7-947b-ac740b7533ea",
-      "name": "Prepare POST-Extract Gate",
+      "name": "Prepare Post-Extract Payload",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
@@ -470,7 +470,7 @@
     },
     {
       "id": "c3e09ecb-db79-465f-8aa3-d5cd17687ab4",
-      "name": "Run POST-Extract Dedupe SW01",
+      "name": "Run Post-Extract Dedupe Gate",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
@@ -482,14 +482,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "REPLACE_WITH_S2_SW01_WORKFLOW_ID"
+          "value": "REPLACE_WITH_DEDUPE_GATE_WORKFLOW_ID"
         },
         "mode": "once"
       }
     },
     {
       "id": "8011a417-7ab5-460d-a007-305ccedd00b8",
-      "name": "Run Catch-Weight Engine SW03",
+      "name": "Run Catch-Weight Price Audit",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
@@ -501,15 +501,15 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "REPLACE_WITH_S2_SW03_WORKFLOW_ID"
+          "value": "REPLACE_WITH_PRICE_AUDIT_WORKFLOW_ID"
         },
         "mode": "once",
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "binary_hash": "={{ $('Prepare POST-Extract Gate').item.json.binary_hash }}",
-            "drive_url": "={{ $('Prepare POST-Extract Gate').item.json.drive_url }}",
-            "raw_invoice_json": "={{ $('Prepare POST-Extract Gate').item.json.raw_invoice_json }}"
+            "binary_hash": "={{ $('Prepare Post-Extract Payload').item.json.binary_hash }}",
+            "drive_url": "={{ $('Prepare Post-Extract Payload').item.json.drive_url }}",
+            "raw_invoice_json": "={{ $('Prepare Post-Extract Payload').item.json.raw_invoice_json }}"
           },
           "schema": [
             {
@@ -647,9 +647,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "INSERT INTO invoice_ledger (binary_hash, logical_key, vendor_norm, invoice_no, invoice_date, grand_total_cents, status, drive_url) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, 'AUTO_APPROVED', $6) ON CONFLICT (logical_key) DO UPDATE SET status = 'AUTO_APPROVED', updated_at = NOW(); INSERT INTO pipeline_heartbeats (service_name, last_ok_at, status) VALUES ('s2_invoice_guard', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';",
+        "query": "INSERT INTO invoice_ledger (binary_hash, logical_key, vendor_norm, invoice_no, invoice_date, grand_total_cents, status, drive_url) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, 'AUTO_APPROVED', $6) ON CONFLICT (logical_key) DO UPDATE SET status = 'AUTO_APPROVED', updated_at = NOW(); INSERT INTO pipeline_heartbeats (service_name, last_ok_at, status) VALUES ('restaurant_invoice_guard', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';",
         "options": {
-          "queryReplacement": "={{ [$('Prepare POST-Extract Gate').item.json.binary_hash, $json.logical_key, $json.vendor_norm, $('Prepare POST-Extract Gate').item.json.invoice_no, $json.grand_total_cents, $('Prepare POST-Extract Gate').item.json.drive_url] }}"
+          "queryReplacement": "={{ [$('Prepare Post-Extract Payload').item.json.binary_hash, $json.logical_key, $json.vendor_norm, $('Prepare Post-Extract Payload').item.json.invoice_no, $json.grand_total_cents, $('Prepare Post-Extract Payload').item.json.drive_url] }}"
         }
       },
       "retryOnFail": true,
@@ -667,12 +667,12 @@
       ],
       "parameters": {
         "method": "PUT",
-        "url": "https://sheets.googleapis.com/v4/spreadsheets/SANDBOX_FOOD_COST_SHEET/values/Invoices!A2:F2?valueInputOption=USER_ENTERED",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/REPLACE_WITH_FOOD_COST_SHEET/values/Invoices!A2:F2?valueInputOption=USER_ENTERED",
         "authentication": "none",
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ values: [[$('Run Catch-Weight Engine SW03').item.json.logical_key, $('Run Catch-Weight Engine SW03').item.json.vendor_norm, $('Run Catch-Weight Engine SW03').item.json.grand_total_cents, $('Run Catch-Weight Engine SW03').item.json.status]] }) }}",
+        "jsonBody": "={{ JSON.stringify({ values: [[$('Run Catch-Weight Price Audit').item.json.logical_key, $('Run Catch-Weight Price Audit').item.json.vendor_norm, $('Run Catch-Weight Price Audit').item.json.grand_total_cents, $('Run Catch-Weight Price Audit').item.json.status]] }) }}",
         "options": {
           "timeout": 15000
         }
@@ -683,7 +683,7 @@
     },
     {
       "id": "6b07dab9-af6c-440e-afd4-e0dcdad38957",
-      "name": "Trigger Owner HITL SW04",
+      "name": "Send to Owner Exception Review",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
@@ -695,7 +695,7 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "REPLACE_WITH_S2_SW04_WORKFLOW_ID"
+          "value": "REPLACE_WITH_OWNER_REVIEW_WORKFLOW_ID"
         },
         "mode": "once",
         "workflowInputs": {
@@ -775,7 +775,7 @@
       "main": [
         [
           {
-            "node": "Run Pre-Extract Dedupe SW01",
+            "node": "Run Pre-Extract Dedupe Gate",
             "type": "main",
             "index": 0
           }
@@ -844,7 +844,7 @@
         ]
       ]
     },
-    "Run Pre-Extract Dedupe SW01": {
+    "Run Pre-Extract Dedupe Gate": {
       "main": [
         [
           {
@@ -859,47 +859,47 @@
       "main": [
         [
           {
-            "node": "Run Vision Extractor SW02",
+            "node": "Extract Invoice Line Items",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Run Vision Extractor SW02": {
+    "Extract Invoice Line Items": {
       "main": [
         [
           {
-            "node": "Prepare POST-Extract Gate",
+            "node": "Prepare Post-Extract Payload",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Prepare POST-Extract Gate": {
+    "Prepare Post-Extract Payload": {
       "main": [
         [
           {
-            "node": "Run POST-Extract Dedupe SW01",
+            "node": "Run Post-Extract Dedupe Gate",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Run POST-Extract Dedupe SW01": {
+    "Run Post-Extract Dedupe Gate": {
       "main": [
         [
           {
-            "node": "Run Catch-Weight Engine SW03",
+            "node": "Run Catch-Weight Price Audit",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Run Catch-Weight Engine SW03": {
+    "Run Catch-Weight Price Audit": {
       "main": [
         [
           {
@@ -921,21 +921,21 @@
         ],
         [
           {
-            "node": "Trigger Owner HITL SW04",
+            "node": "Send to Owner Exception Review",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Trigger Owner HITL SW04",
+            "node": "Send to Owner Exception Review",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Trigger Owner HITL SW04",
+            "node": "Send to Owner Exception Review",
             "type": "main",
             "index": 0
           }
@@ -956,8 +956,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false

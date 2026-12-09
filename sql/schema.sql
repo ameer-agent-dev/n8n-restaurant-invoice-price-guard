@@ -1,6 +1,6 @@
 -- ============================================================================
--- Suite 2: Multi-Vendor Restaurant Supplier Invoice & Food-Cost Price-Creep Guard
--- Target RDBMS: PostgreSQL 16+
+-- Multi-Vendor Restaurant Supplier Invoice & Food-Cost Price-Creep Guard
+-- Target RDBMS: PostgreSQL 14+
 -- Monetary values stored as integer cents (BIGINT); catch-weight quantities as
 -- fixed-point milli-units (qty_milli = Math.round(qty * 1000)).
 -- ============================================================================

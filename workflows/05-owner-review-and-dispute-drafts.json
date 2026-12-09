@@ -1,5 +1,5 @@
 {
-  "name": "S2-SW04: Owner HITL & Draft-Only Vendor Dispute",
+  "name": "Owner Exception Review & Vendor Dispute Drafts",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S2-SW04: Owner HITL and Draft-Only Vendor Dispute\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Exception Alerting (Slack + WhatsApp): Sends deterministic discrepancies to restaurant owner. Zero auto-emails sent to vendors.\n2. Signed Owner Webhook and Atomic Lock: Verifies HMAC signature, responds 200 OK immediately. Atomic PENDING_REVIEW to RESOLVED prevents duplicate actions.\n3. Draft-Only Vendor Dispute (AI Boundary): LLM drafts factual dispute text strictly from Postgres figures. Writes Gmail Draft ONLY (never auto-sends to suppliers).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Owner Exception Review & Vendor Dispute Drafts\n\n### How it works\n\nHandles human-in-the-loop resolution for every flagged price jump or quarantined math error. When invoked by the orchestrator, it posts an exception breakdown card with exact line-item deltas and pings the owner on WhatsApp. When the owner clicks Approve, Draft Dispute, or Quarantine on `POST /webhook/invoice-owner-action`, the workflow validates the signed token, returns `200 OK` immediately, and atomically locks the `invoice_audits` row (`PENDING_REVIEW` to `RESOLVED`) so duplicate clicks cannot double-process. Dispute selections generate a polite vendor email via OpenAI and save it strictly as a Gmail Draft—never auto-sent.\n\n### Setup\n\n1. Attach Slack, WhatsApp Business Cloud, signing secret, PostgreSQL, OpenAI, and Gmail credentials.\n2. Register `POST /webhook/invoice-owner-action` as the interactive callback target for owner approval buttons.\n3. Copy this workflow ID into `Send to Owner Exception Review` inside `01-invoice-intake-orchestrator.json`.\n\n### Customization\n\nCustomize the owner WhatsApp template in `Ping Owner Via WhatsApp`, tune the dispute prompt tone in `Draft Vendor Dispute Copy`, or swap the model in `OpenAI Dispute Copy Model`.",
         "width": 592,
-        "height": 1024
+        "height": 864
       }
     },
     {
@@ -136,7 +136,7 @@
       "parameters": {
         "resource": "message",
         "operation": "send",
-        "phoneNumberId": "SANDBOX_WA_PHONE_ID",
+        "phoneNumberId": "REPLACE_WITH_WA_PHONE_ID",
         "recipientPhoneNumber": "+15550102020",
         "messageType": "text",
         "textBody": "=Price-creep / math alert on {{ $('Receive Flagged Invoice').item.json.logical_key }} ({{ $('Receive Flagged Invoice').item.json.status }}). Review in Slack to Approve, Draft Dispute, or Quarantine."
@@ -233,7 +233,7 @@
     },
     {
       "id": "d4bb834f-1333-41a0-8eab-71e09439c591",
-      "name": "Atomic PENDING to RESOLVED Lock",
+      "name": "Lock Audit Row as Resolved",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
@@ -357,7 +357,7 @@
         "operation": "executeQuery",
         "query": "UPDATE invoice_ledger SET status = 'RESOLVED', updated_at = NOW() WHERE logical_key = $1 RETURNING logical_key, status;",
         "options": {
-          "queryReplacement": "={{ [$('Atomic PENDING to RESOLVED Lock').item.json.logical_key] }}"
+          "queryReplacement": "={{ [$('Lock Audit Row as Resolved').item.json.logical_key] }}"
         }
       },
       "retryOnFail": true,
@@ -376,7 +376,7 @@
       "parameters": {
         "promptType": "define",
         "hasOutputParser": false,
-        "text": "=Draft a polite, factual vendor billing dispute email for invoice {{ $('Atomic PENDING to RESOLVED Lock').item.json.logical_key }} citing these deterministic discrepancies: {{ JSON.stringify($('Atomic PENDING to RESOLVED Lock').item.json.discrepancies_json) }}",
+        "text": "=Draft a polite, factual vendor billing dispute email for invoice {{ $('Lock Audit Row as Resolved').item.json.logical_key }} citing these deterministic discrepancies: {{ JSON.stringify($('Lock Audit Row as Resolved').item.json.discrepancies_json) }}",
         "messages": {
           "messageValues": [
             {
@@ -414,7 +414,7 @@
     },
     {
       "id": "026f04cc-5eef-4486-aeb4-c16ef0f5b40f",
-      "name": "Create Gmail Draft Never Send",
+      "name": "Save Vendor Dispute Gmail Draft",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
@@ -425,7 +425,7 @@
         "resource": "draft",
         "operation": "create",
         "authentication": "oAuth2",
-        "subject": "=Billing Inquiry: {{ $('Atomic PENDING to RESOLVED Lock').item.json.logical_key }}",
+        "subject": "=Billing Inquiry: {{ $('Lock Audit Row as Resolved').item.json.logical_key }}",
         "emailType": "text",
         "message": "={{ $('Draft Vendor Dispute Copy').item.json.text }}",
         "options": {
@@ -521,14 +521,14 @@
       "main": [
         [
           {
-            "node": "Atomic PENDING to RESOLVED Lock",
+            "node": "Lock Audit Row as Resolved",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Atomic PENDING to RESOLVED Lock": {
+    "Lock Audit Row as Resolved": {
       "main": [
         [
           {
@@ -575,7 +575,7 @@
       "main": [
         [
           {
-            "node": "Create Gmail Draft Never Send",
+            "node": "Save Vendor Dispute Gmail Draft",
             "type": "main",
             "index": 0
           }
@@ -596,8 +596,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false

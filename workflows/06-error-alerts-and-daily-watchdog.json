@@ -1,5 +1,5 @@
 {
-  "name": "S2-SW05: Global Error Handler & Daily Watchdog",
+  "name": "Invoice Pipeline Error Handler & Daily Watchdog",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S2-SW05: Global Error Handler and Daily Watchdog\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Error and Daily 07:00 Watchdog: Captures unhandled Suite 2 failures + daily silence check. Scrubs bank/email PII and computes SHA-256 fingerprint.\n2. 60-Min Cooldown and Silent-Healthy Alerting: Silent when healthy; alerts only on >24h silence or new error. Posts Slack webhook first, fails over to Mailpit SMTP.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Invoice Pipeline Error Handler & Daily Watchdog\n\n### How it works\n\nMonitors the restaurant invoice pipeline for runtime errors and silent ingestion stalls. Whenever workflows `01` through `05` raise an unhandled exception, `Scrub PII and Normalize Event` removes sensitive vendor bank details and computes a SHA-256 error fingerprint. At 7:00 AM daily, the watchdog also queries `pipeline_heartbeats` for `restaurant_invoice_guard` silence exceeding 24 hours. PostgreSQL enforces a 60-minute alert cooldown per fingerprint so operators stay informed without noise. Healthy daily runs exit quietly through `Exit Quietly When Healthy`; active alerts post to Slack with SMTP email fallback.\n\n### Setup\n\n1. Attach PostgreSQL, Slack webhook URL, and SMTP fallback credentials; update `alerts@yourrestaurant.com` and `owner@yourrestaurant.com`.\n2. Publish this workflow and assign it as the Error Workflow in Settings for workflows `01` through `05`.\n3. Confirm `error_cooldowns` and `pipeline_heartbeats` exist in PostgreSQL.\n\n### Customization\n\nChange the 7:00 AM check schedule in `Daily 7 AM Watchdog`, or adjust the 24-hour silence threshold and 60-minute cooldown window inside `Check 60m Cooldown and 24h Silence`.",
         "width": 592,
-        "height": 976
+        "height": 864
       }
     },
     {
@@ -27,7 +27,7 @@
         0
       ],
       "parameters": {
-        "content": "## 1. Error and Daily 07:00 Watchdog\n\nCaptures unhandled Suite 2 failures + daily silence check. Scrubs bank/email PII and computes SHA-256 fingerprint.",
+        "content": "## 1. Error and Daily 07:00 Watchdog\n\nCaptures unhandled pipeline failures + daily silence check. Scrubs bank/email PII and computes SHA-256 fingerprint.",
         "width": 736,
         "height": 608,
         "color": 7
@@ -43,7 +43,7 @@
         0
       ],
       "parameters": {
-        "content": "## 2. 60-Min Cooldown and Silent-Healthy Alerting\n\nSilent when healthy; alerts only on >24h silence or new error. Posts Slack webhook first, fails over to Mailpit SMTP.",
+        "content": "## 2. 60-Min Cooldown and Silent-Healthy Alerting\n\nSilent when healthy; alerts only on >24h silence or new error. Posts Slack webhook first, fails over to SMTP email fallback.",
         "width": 992,
         "height": 608,
         "color": 7
@@ -51,7 +51,7 @@
     },
     {
       "id": "99e480c6-92e3-487e-81bf-f3940659da61",
-      "name": "Catch Invoice Suite Error",
+      "name": "Catch Invoice Pipeline Error",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
       "position": [
@@ -72,9 +72,9 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const items = $input.all();\nconst scrub = (s) => String(s || '')\n  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL_REDACTED]')\n  .replace(/\\b\\d{8,19}\\b/g, '[ACCT_REDACTED]');\nreturn items.map((item) => {\n  const j = item.json || {};\n  const isError = Boolean(j.execution || j.trigger);\n  const err = j.execution?.error || j.trigger?.error || {};\n  const wfName = j.workflow?.name || 'S2-Daily-Watchdog';\n  const nodeName = j.execution?.lastNodeExecuted || 'Watchdog';\n  const msg = scrub(err.message || (isError ? 'Unhandled error' : '24h invoice silence check')).slice(0, 400);\n  return { json: { event_type: isError ? 'error' : 'watchdog', workflow_name: wfName, failed_node: nodeName, error_message: msg, fp_input: wfName + '|' + nodeName + '|' + msg.slice(0, 120) } };\n});"
+        "jsCode": "const items = $input.all();\nconst scrub = (s) => String(s || '')\n  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL_REDACTED]')\n  .replace(/\\b\\d{8,19}\\b/g, '[ACCT_REDACTED]');\nreturn items.map((item) => {\n  const j = item.json || {};\n  const isError = Boolean(j.execution || j.trigger);\n  const err = j.execution?.error || j.trigger?.error || {};\n  const wfName = j.workflow?.name || 'Invoice-Daily-Watchdog';\n  const nodeName = j.execution?.lastNodeExecuted || 'Watchdog';\n  const msg = scrub(err.message || (isError ? 'Unhandled error' : '24h invoice silence check')).slice(0, 400);\n  return { json: { event_type: isError ? 'error' : 'watchdog', workflow_name: wfName, failed_node: nodeName, error_message: msg, fp_input: wfName + '|' + nodeName + '|' + msg.slice(0, 120) } };\n});"
       },
-      "notes": "Why Code: Normalizes unhandled workflow errors vs daily silence checks and scrubs bank/email/phone PII before hashing."
+      "notes": "Normalizes unhandled workflow errors vs daily silence checks and scrubs bank/email/phone PII before hashing."
     },
     {
       "id": "4fb0ef62-57e1-4a8b-950b-8826fa4d329e",
@@ -95,7 +95,7 @@
     },
     {
       "id": "1fc20554-6b25-4568-816c-51a2f2d388d5",
-      "name": "Check 60m Cooldown and Over 24h Silence",
+      "name": "Check 60m Cooldown and 24h Silence",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
@@ -104,7 +104,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH hb AS (SELECT (NOW() - last_ok_at) > INTERVAL '24 hours' AS silent_24h FROM pipeline_heartbeats WHERE service_name = 's2-invoice-guard'), cd AS (INSERT INTO error_cooldowns (fingerprint, last_alerted_at, occurrence_count, last_workflow, last_error_summary) SELECT $1, NOW(), 1, $2, $3 WHERE $4 = 'error' ON CONFLICT (fingerprint) DO UPDATE SET occurrence_count = error_cooldowns.occurrence_count + 1, last_alerted_at = CASE WHEN error_cooldowns.last_alerted_at < NOW() - INTERVAL '60 minutes' THEN NOW() ELSE error_cooldowns.last_alerted_at END RETURNING (last_alerted_at >= NOW() - INTERVAL '5 seconds') AS alert_err) SELECT COALESCE((SELECT alert_err FROM cd), FALSE) OR ($4 = 'watchdog' AND COALESCE((SELECT silent_24h FROM hb), FALSE)) AS should_alert;",
+        "query": "WITH hb AS (SELECT (NOW() - last_ok_at) > INTERVAL '24 hours' AS silent_24h FROM pipeline_heartbeats WHERE service_name = 'restaurant_invoice_guard'), cd AS (INSERT INTO error_cooldowns (fingerprint, last_alerted_at, occurrence_count, last_workflow, last_error_summary) SELECT $1, NOW(), 1, $2, $3 WHERE $4 = 'error' ON CONFLICT (fingerprint) DO UPDATE SET occurrence_count = error_cooldowns.occurrence_count + 1, last_alerted_at = CASE WHEN error_cooldowns.last_alerted_at < NOW() - INTERVAL '60 minutes' THEN NOW() ELSE error_cooldowns.last_alerted_at END RETURNING (last_alerted_at >= NOW() - INTERVAL '5 seconds') AS alert_err) SELECT COALESCE((SELECT alert_err FROM cd), FALSE) OR ($4 = 'watchdog' AND COALESCE((SELECT silent_24h FROM hb), FALSE)) AS should_alert;",
         "options": {
           "queryReplacement": "={{ [$('Hash Error Fingerprint').item.json.fingerprint, $('Scrub PII and Normalize Event').item.json.workflow_name, $('Scrub PII and Normalize Event').item.json.error_message, $('Scrub PII and Normalize Event').item.json.event_type] }}"
         }
@@ -115,7 +115,7 @@
     },
     {
       "id": "4ee5caf6-da7c-48d9-be55-18b0f9e7a2ca",
-      "name": "Alert Required Silent Healthy",
+      "name": "Check If Alert Required",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
@@ -133,7 +133,7 @@
           "conditions": [
             {
               "id": "c1",
-              "leftValue": "={{ Boolean($('Check 60m Cooldown and Over 24h Silence').item.json.should_alert) }}",
+              "leftValue": "={{ Boolean($('Check 60m Cooldown and 24h Silence').item.json.should_alert) }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
@@ -157,11 +157,11 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://hooks.slack.com/services/T00000000/B00000000/SANDBOX_WEBHOOK",
+        "url": "https://hooks.slack.com/services/T00000000/B00000000/REPLACE_WITH_SLACK_WEBHOOK_TOKEN",
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: '*[S2 Invoice Guard Alert]* ' + $('Scrub PII and Normalize Event').item.json.workflow_name + ' / ' + $('Scrub PII and Normalize Event').item.json.failed_node + ': ' + $('Scrub PII and Normalize Event').item.json.error_message }) }}",
+        "jsonBody": "={{ JSON.stringify({ text: '*[Invoice Guard Alert]* ' + $('Scrub PII and Normalize Event').item.json.workflow_name + ' / ' + $('Scrub PII and Normalize Event').item.json.failed_node + ': ' + $('Scrub PII and Normalize Event').item.json.error_message }) }}",
         "options": {
           "timeout": 10000
         }
@@ -181,9 +181,9 @@
         416
       ],
       "parameters": {
-        "fromEmail": "alerts@local.test",
-        "toEmail": "restaurant-ops@local.test",
-        "subject": "=[S2 Watchdog Alert] {{ $('Scrub PII and Normalize Event').item.json.workflow_name }}",
+        "fromEmail": "alerts@yourrestaurant.com",
+        "toEmail": "owner@yourrestaurant.com",
+        "subject": "=[Invoice Watchdog Alert] {{ $('Scrub PII and Normalize Event').item.json.workflow_name }}",
         "emailFormat": "text",
         "text": "=Slack alert failed. {{ $('Scrub PII and Normalize Event').item.json.workflow_name }}: {{ $('Scrub PII and Normalize Event').item.json.error_message }}",
         "options": {
@@ -196,7 +196,7 @@
     },
     {
       "id": "ae7b0e06-73dc-4144-8f39-95116e559baf",
-      "name": "Daily 07 00 Watchdog",
+      "name": "Daily 7 AM Watchdog",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
@@ -217,7 +217,7 @@
     },
     {
       "id": "8ab79709-785c-55de-b9bf-96495d2a1480",
-      "name": "Complete Delivery Step",
+      "name": "Exit Quietly When Healthy",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
@@ -228,7 +228,7 @@
     }
   ],
   "connections": {
-    "Catch Invoice Suite Error": {
+    "Catch Invoice Pipeline Error": {
       "main": [
         [
           {
@@ -254,25 +254,25 @@
       "main": [
         [
           {
-            "node": "Check 60m Cooldown and Over 24h Silence",
+            "node": "Check 60m Cooldown and 24h Silence",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check 60m Cooldown and Over 24h Silence": {
+    "Check 60m Cooldown and 24h Silence": {
       "main": [
         [
           {
-            "node": "Alert Required Silent Healthy",
+            "node": "Check If Alert Required",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Alert Required Silent Healthy": {
+    "Check If Alert Required": {
       "main": [
         [
           {
@@ -287,7 +287,7 @@
       "main": [
         [
           {
-            "node": "Complete Delivery Step",
+            "node": "Exit Quietly When Healthy",
             "type": "main",
             "index": 0
           }
@@ -301,7 +301,7 @@
         ]
       ]
     },
-    "Daily 07 00 Watchdog": {
+    "Daily 7 AM Watchdog": {
       "main": [
         [
           {
@@ -314,8 +314,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1",
-    "availableInMCP": true
+    "executionOrder": "v1"
   },
   "meta": {
     "templateCredsSetupCompleted": false
