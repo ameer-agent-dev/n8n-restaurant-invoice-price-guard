@@ -3,24 +3,71 @@
   "active": false,
   "nodes": [
     {
+      "id": "c548e6de-2152-5e16-a42e-12b228b6487e",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S2-SW05: Global Error Handler and Daily Watchdog\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Error and Daily 07:00 Watchdog: Captures unhandled Suite 2 failures + daily silence check. Scrubs bank/email PII and computes SHA-256 fingerprint.\n2. 60-Min Cooldown and Silent-Healthy Alerting: Silent when healthy; alerts only on >24h silence or new error. Posts Slack webhook first, fails over to Mailpit SMTP.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 976
+      }
+    },
+    {
+      "id": "bb172b30-a645-56dc-b7e4-02f727905e9a",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Error and Daily 07:00 Watchdog\n\nCaptures unhandled Suite 2 failures + daily silence check. Scrubs bank/email PII and computes SHA-256 fingerprint.",
+        "width": 736,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
+      "id": "3358ef66-2806-548d-a632-2ae75748bbdf",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        784,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. 60-Min Cooldown and Silent-Healthy Alerting\n\nSilent when healthy; alerts only on >24h silence or new error. Posts Slack webhook first, fails over to Mailpit SMTP.",
+        "width": 992,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
       "id": "99e480c6-92e3-487e-81bf-f3940659da61",
       "name": "Catch Invoice Suite Error",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
       "position": [
-        240,
-        260
+        64,
+        192
       ],
       "parameters": {}
     },
     {
       "id": "a5d07678-3cbc-4239-8a36-c4baf45a90c5",
-      "name": "Scrub PII & Normalize Event",
+      "name": "Scrub PII and Normalize Event",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        540,
-        380
+        320,
+        192
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -35,36 +82,31 @@
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 2,
       "position": [
-        840,
-        380
+        576,
+        192
       ],
       "parameters": {
         "action": "hash",
         "type": "SHA256",
-        "value": "={{ $('Scrub PII & Normalize Event').item.json.fp_input }}",
+        "value": "={{ $('Scrub PII and Normalize Event').item.json.fp_input }}",
         "dataPropertyName": "fingerprint",
         "encoding": "hex"
       }
     },
     {
       "id": "1fc20554-6b25-4568-816c-51a2f2d388d5",
-      "name": "Check 60m Cooldown & >24h Silence",
+      "name": "Check 60m Cooldown and Over 24h Silence",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1160,
-        380
+        848,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "WITH hb AS (SELECT (NOW() - last_ok_at) > INTERVAL '24 hours' AS silent_24h FROM pipeline_heartbeats WHERE service_name = 's2-invoice-guard'), cd AS (INSERT INTO error_cooldowns (fingerprint, last_alerted_at, occurrence_count, last_workflow, last_error_summary) SELECT $1, NOW(), 1, $2, $3 WHERE $4 = 'error' ON CONFLICT (fingerprint) DO UPDATE SET occurrence_count = error_cooldowns.occurrence_count + 1, last_alerted_at = CASE WHEN error_cooldowns.last_alerted_at < NOW() - INTERVAL '60 minutes' THEN NOW() ELSE error_cooldowns.last_alerted_at END RETURNING (last_alerted_at >= NOW() - INTERVAL '5 seconds') AS alert_err) SELECT COALESCE((SELECT alert_err FROM cd), FALSE) OR ($4 = 'watchdog' AND COALESCE((SELECT silent_24h FROM hb), FALSE)) AS should_alert;",
         "options": {
-          "queryReplacement": "={{ [$('Hash Error Fingerprint').item.json.fingerprint, $('Scrub PII & Normalize Event').item.json.workflow_name, $('Scrub PII & Normalize Event').item.json.error_message, $('Scrub PII & Normalize Event').item.json.event_type] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+          "queryReplacement": "={{ [$('Hash Error Fingerprint').item.json.fingerprint, $('Scrub PII and Normalize Event').item.json.workflow_name, $('Scrub PII and Normalize Event').item.json.error_message, $('Scrub PII and Normalize Event').item.json.event_type] }}"
         }
       },
       "retryOnFail": true,
@@ -73,12 +115,12 @@
     },
     {
       "id": "4ee5caf6-da7c-48d9-be55-18b0f9e7a2ca",
-      "name": "Alert Required? (Silent Healthy)",
+      "name": "Alert Required Silent Healthy",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        1460,
-        380
+        1104,
+        192
       ],
       "parameters": {
         "conditions": {
@@ -91,7 +133,7 @@
           "conditions": [
             {
               "id": "c1",
-              "leftValue": "={{ Boolean($('Check 60m Cooldown & >24h Silence').item.json.should_alert) }}",
+              "leftValue": "={{ Boolean($('Check 60m Cooldown and Over 24h Silence').item.json.should_alert) }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
@@ -106,12 +148,12 @@
     },
     {
       "id": "dcd93729-a5f5-402f-a183-e36ca46bde51",
-      "name": "Post Alert to Slack Webhook",
+      "name": "POST Alert to Slack Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        1760,
-        280
+        1360,
+        192
       ],
       "parameters": {
         "method": "POST",
@@ -119,7 +161,7 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: '*[S2 Invoice Guard Alert]* ' + $('Scrub PII & Normalize Event').item.json.workflow_name + ' / ' + $('Scrub PII & Normalize Event').item.json.failed_node + ': ' + $('Scrub PII & Normalize Event').item.json.error_message }) }}",
+        "jsonBody": "={{ JSON.stringify({ text: '*[S2 Invoice Guard Alert]* ' + $('Scrub PII and Normalize Event').item.json.workflow_name + ' / ' + $('Scrub PII and Normalize Event').item.json.failed_node + ': ' + $('Scrub PII and Normalize Event').item.json.error_message }) }}",
         "options": {
           "timeout": 10000
         }
@@ -135,22 +177,17 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        2060,
-        460
+        1616,
+        416
       ],
       "parameters": {
         "fromEmail": "alerts@local.test",
         "toEmail": "restaurant-ops@local.test",
-        "subject": "=[S2 Watchdog Alert] {{ $('Scrub PII & Normalize Event').item.json.workflow_name }}",
+        "subject": "=[S2 Watchdog Alert] {{ $('Scrub PII and Normalize Event').item.json.workflow_name }}",
         "emailFormat": "text",
-        "text": "=Slack alert failed. {{ $('Scrub PII & Normalize Event').item.json.workflow_name }}: {{ $('Scrub PII & Normalize Event').item.json.error_message }}",
+        "text": "=Slack alert failed. {{ $('Scrub PII and Normalize Event').item.json.workflow_name }}: {{ $('Scrub PII and Normalize Event').item.json.error_message }}",
         "options": {
           "appendAttribution": false
-        }
-      },
-      "credentials": {
-        "smtp": {
-          "name": "SMTP Credential"
         }
       },
       "retryOnFail": true,
@@ -159,12 +196,12 @@
     },
     {
       "id": "ae7b0e06-73dc-4144-8f39-95116e559baf",
-      "name": "Daily 07:00 Watchdog",
+      "name": "Daily 07 00 Watchdog",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        240,
-        520
+        64,
+        416
       ],
       "parameters": {
         "rule": {
@@ -179,36 +216,15 @@
       }
     },
     {
-      "id": "d9ff0a5f-8399-41c6-beea-58ed27a52fcf",
-      "name": "Sticky Note 55276270",
-      "type": "n8n-nodes-base.stickyNote",
+      "id": "8ab79709-785c-55de-b9bf-96495d2a1480",
+      "name": "Complete Delivery Step",
+      "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        180,
-        140
+        1616,
+        192
       ],
-      "parameters": {
-        "content": "## 1. Error & Daily 07:00 Watchdog\n- Captures unhandled Suite 2 failures + daily silence check\n- Scrubs bank/email PII and computes SHA-256 fingerprint",
-        "color": 3,
-        "width": 820,
-        "height": 520
-      }
-    },
-    {
-      "id": "818cc3ed-0734-4d78-b7d4-a199134e16f4",
-      "name": "Sticky Note 027f9532",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1080,
-        140
-      ],
-      "parameters": {
-        "content": "## 2. 60-Min Cooldown & Silent-Healthy Alerting\n- Silent when healthy; alerts only on >24h silence or new error\n- Posts Slack webhook first, fails over to Mailpit SMTP",
-        "color": 4,
-        "width": 1160,
-        "height": 520
-      }
+      "parameters": {}
     }
   ],
   "connections": {
@@ -216,14 +232,14 @@
       "main": [
         [
           {
-            "node": "Scrub PII & Normalize Event",
+            "node": "Scrub PII and Normalize Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Scrub PII & Normalize Event": {
+    "Scrub PII and Normalize Event": {
       "main": [
         [
           {
@@ -238,38 +254,44 @@
       "main": [
         [
           {
-            "node": "Check 60m Cooldown & >24h Silence",
+            "node": "Check 60m Cooldown and Over 24h Silence",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check 60m Cooldown & >24h Silence": {
+    "Check 60m Cooldown and Over 24h Silence": {
       "main": [
         [
           {
-            "node": "Alert Required? (Silent Healthy)",
+            "node": "Alert Required Silent Healthy",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Alert Required? (Silent Healthy)": {
+    "Alert Required Silent Healthy": {
       "main": [
         [
           {
-            "node": "Post Alert to Slack Webhook",
+            "node": "POST Alert to Slack Webhook",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Post Alert to Slack Webhook": {
+    "POST Alert to Slack Webhook": {
       "main": [
-        [],
+        [
+          {
+            "node": "Complete Delivery Step",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Send Fallback Alert Email",
@@ -279,11 +301,11 @@
         ]
       ]
     },
-    "Daily 07:00 Watchdog": {
+    "Daily 07 00 Watchdog": {
       "main": [
         [
           {
-            "node": "Scrub PII & Normalize Event",
+            "node": "Scrub PII and Normalize Event",
             "type": "main",
             "index": 0
           }
@@ -295,5 +317,7 @@
     "executionOrder": "v1",
     "availableInMCP": true
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

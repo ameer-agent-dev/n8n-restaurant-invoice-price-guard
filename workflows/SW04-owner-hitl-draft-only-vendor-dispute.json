@@ -3,13 +3,76 @@
   "active": false,
   "nodes": [
     {
+      "id": "18ca9f7d-8e4b-5f1c-9d07-4bbf75af9656",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S2-SW04: Owner HITL and Draft-Only Vendor Dispute\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Exception Alerting (Slack + WhatsApp): Sends deterministic discrepancies to restaurant owner. Zero auto-emails sent to vendors.\n2. Signed Owner Webhook and Atomic Lock: Verifies HMAC signature, responds 200 OK immediately. Atomic PENDING_REVIEW to RESOLVED prevents duplicate actions.\n3. Draft-Only Vendor Dispute (AI Boundary): LLM drafts factual dispute text strictly from Postgres figures. Writes Gmail Draft ONLY (never auto-sends to suppliers).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 1024
+      }
+    },
+    {
+      "id": "ca0b1e4f-c832-5730-8579-14962eab6193",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Exception Alerting (Slack + WhatsApp)\n\nSends deterministic discrepancies to restaurant owner. Zero auto-emails sent to vendors.",
+        "width": 736,
+        "height": 816,
+        "color": 7
+      }
+    },
+    {
+      "id": "30c2e16b-a628-5f4f-aeef-5acbd494c97f",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        784,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Signed Owner Webhook and Atomic Lock\n\nVerifies HMAC signature, responds 200 OK immediately. Atomic PENDING_REVIEW to RESOLVED prevents duplicate actions.",
+        "width": 1504,
+        "height": 816,
+        "color": 7
+      }
+    },
+    {
+      "id": "f599333e-fd91-5027-8d1c-c8684c3e9556",
+      "name": "Section 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2336,
+        0
+      ],
+      "parameters": {
+        "content": "## 3. Draft-Only Vendor Dispute (AI Boundary)\n\nLLM drafts factual dispute text strictly from Postgres figures. Writes Gmail Draft ONLY (never auto-sends to suppliers).",
+        "width": 480,
+        "height": 816,
+        "color": 7
+      }
+    },
+    {
       "id": "5fb482fe-1ea0-4012-a4a1-615c43a55314",
       "name": "Receive Flagged Invoice",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        260
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -41,8 +104,8 @@
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
-        620,
-        260
+        320,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -59,21 +122,16 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "slackApi": {
-          "name": "Slack API Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "530bbb42-a688-49a1-b66b-53a51737485b",
-      "name": "Ping Owner via WhatsApp",
+      "name": "Ping Owner Via WhatsApp",
       "type": "n8n-nodes-base.whatsApp",
       "typeVersion": 1.1,
       "position": [
-        940,
-        260
+        576,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -85,12 +143,7 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "whatsAppApi": {
-          "name": "WhatsApp Business Cloud Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "2f2d2e1e-5b03-4550-834c-234ea54c0c92",
@@ -98,8 +151,8 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.2,
       "position": [
-        240,
-        700
+        848,
+        192
       ],
       "parameters": {
         "httpMethod": "POST",
@@ -117,8 +170,8 @@
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 2,
       "position": [
-        540,
-        700
+        1104,
+        192
       ],
       "parameters": {
         "action": "hash",
@@ -130,12 +183,12 @@
     },
     {
       "id": "f87d5af3-5374-43a7-b63a-25bcebcfee63",
-      "name": "Valid Signed Token?",
+      "name": "Valid Signed Token",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        840,
-        700
+        1360,
+        192
       ],
       "parameters": {
         "conditions": {
@@ -167,8 +220,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
       "position": [
-        1140,
-        640
+        1616,
+        192
       ],
       "parameters": {
         "respondWith": "json",
@@ -180,23 +233,18 @@
     },
     {
       "id": "d4bb834f-1333-41a0-8eab-71e09439c591",
-      "name": "Atomic PENDING->RESOLVED Lock",
+      "name": "Atomic PENDING to RESOLVED Lock",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1480,
-        640
+        1872,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "UPDATE invoice_audits SET status = 'RESOLVED', resolved_by = $2, resolved_at = NOW(), updated_at = NOW() WHERE logical_key = $1 AND status IN ('PENDING_REVIEW', 'QUARANTINED_MATH_ERROR') RETURNING logical_key, raw_llm_json, discrepancies_json;",
         "options": {
           "queryReplacement": "={{ [$('Receive Owner Action Hook').item.json.body?.logical_key || '', $('Receive Owner Action Hook').item.json.body?.owner || 'owner'] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
         }
       },
       "retryOnFail": true,
@@ -209,8 +257,8 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        1780,
-        640
+        2128,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -298,23 +346,18 @@
     },
     {
       "id": "0e927dfc-1eba-46e9-89f4-a318efb2141b",
-      "name": "Approve & Update Ledger Status",
+      "name": "Approve and Update Ledger Status",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        2100,
-        520
+        2400,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "UPDATE invoice_ledger SET status = 'RESOLVED', updated_at = NOW() WHERE logical_key = $1 RETURNING logical_key, status;",
         "options": {
-          "queryReplacement": "={{ [$('Atomic PENDING->RESOLVED Lock').item.json.logical_key] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+          "queryReplacement": "={{ [$('Atomic PENDING to RESOLVED Lock').item.json.logical_key] }}"
         }
       },
       "retryOnFail": true,
@@ -327,13 +370,13 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        2100,
-        720
+        2400,
+        416
       ],
       "parameters": {
         "promptType": "define",
         "hasOutputParser": false,
-        "text": "=Draft a polite, factual vendor billing dispute email for invoice {{ $('Atomic PENDING->RESOLVED Lock').item.json.logical_key }} citing these deterministic discrepancies: {{ JSON.stringify($('Atomic PENDING->RESOLVED Lock').item.json.discrepancies_json) }}",
+        "text": "=Draft a polite, factual vendor billing dispute email for invoice {{ $('Atomic PENDING to RESOLVED Lock').item.json.logical_key }} citing these deterministic discrepancies: {{ JSON.stringify($('Atomic PENDING to RESOLVED Lock').item.json.discrepancies_json) }}",
         "messages": {
           "messageValues": [
             {
@@ -353,8 +396,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
-        2080,
-        960
+        2400,
+        640
       ],
       "parameters": {
         "model": {
@@ -367,27 +410,22 @@
           "timeout": 15000,
           "maxRetries": 2
         }
-      },
-      "credentials": {
-        "openAiApi": {
-          "name": "OpenAI API Credential"
-        }
       }
     },
     {
       "id": "026f04cc-5eef-4486-aeb4-c16ef0f5b40f",
-      "name": "Create Gmail Draft (Never Send)",
+      "name": "Create Gmail Draft Never Send",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        2420,
-        720
+        2656,
+        192
       ],
       "parameters": {
         "resource": "draft",
         "operation": "create",
         "authentication": "oAuth2",
-        "subject": "=Billing Inquiry: {{ $('Atomic PENDING->RESOLVED Lock').item.json.logical_key }}",
+        "subject": "=Billing Inquiry: {{ $('Atomic PENDING to RESOLVED Lock').item.json.logical_key }}",
         "emailType": "text",
         "message": "={{ $('Draft Vendor Dispute Copy').item.json.text }}",
         "options": {
@@ -396,21 +434,16 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "gmailOAuth2": {
-          "name": "Gmail OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "fef50448-e612-4957-b396-ade5a5075dd7",
-      "name": "Reject Invalid Token (401)",
+      "name": "Reject Invalid Token 401",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
       "position": [
-        1140,
-        840
+        1616,
+        416
       ],
       "parameters": {
         "respondWith": "json",
@@ -418,54 +451,6 @@
         "options": {
           "responseCode": 401
         }
-      }
-    },
-    {
-      "id": "3f94dc78-5767-4890-8e25-89727f6b2c53",
-      "name": "Sticky Note 67e838b3",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        120
-      ],
-      "parameters": {
-        "content": "## 1. Exception Alerting (Slack + WhatsApp)\n- Sends deterministic discrepancies to restaurant owner\n- Zero auto-emails sent to vendors",
-        "color": 4,
-        "width": 960,
-        "height": 300
-      }
-    },
-    {
-      "id": "90ae60fa-5c2f-4b4a-bae4-6315a2a4d7e4",
-      "name": "Sticky Note 5446e287",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        500
-      ],
-      "parameters": {
-        "content": "## 2. Signed Owner Webhook & Atomic Lock\n- Verifies HMAC signature, responds 200 OK immediately\n- Atomic PENDING_REVIEW -> RESOLVED prevents duplicate actions",
-        "color": 5,
-        "width": 1760,
-        "height": 480
-      }
-    },
-    {
-      "id": "0eea1622-37e3-4e35-9ce9-471903a3dade",
-      "name": "Sticky Note 698b1659",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        2000,
-        420
-      ],
-      "parameters": {
-        "content": "## 3. Draft-Only Vendor Dispute (AI Boundary)\n- LLM drafts factual dispute text strictly from Postgres figures\n- Writes Gmail Draft ONLY (never auto-sends to suppliers)",
-        "color": 6,
-        "width": 620,
-        "height": 680
       }
     }
   ],
@@ -485,7 +470,7 @@
       "main": [
         [
           {
-            "node": "Ping Owner via WhatsApp",
+            "node": "Ping Owner Via WhatsApp",
             "type": "main",
             "index": 0
           }
@@ -507,14 +492,14 @@
       "main": [
         [
           {
-            "node": "Valid Signed Token?",
+            "node": "Valid Signed Token",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Valid Signed Token?": {
+    "Valid Signed Token": {
       "main": [
         [
           {
@@ -525,7 +510,7 @@
         ],
         [
           {
-            "node": "Reject Invalid Token (401)",
+            "node": "Reject Invalid Token 401",
             "type": "main",
             "index": 0
           }
@@ -536,14 +521,14 @@
       "main": [
         [
           {
-            "node": "Atomic PENDING->RESOLVED Lock",
+            "node": "Atomic PENDING to RESOLVED Lock",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Atomic PENDING->RESOLVED Lock": {
+    "Atomic PENDING to RESOLVED Lock": {
       "main": [
         [
           {
@@ -558,7 +543,7 @@
       "main": [
         [
           {
-            "node": "Approve & Update Ledger Status",
+            "node": "Approve and Update Ledger Status",
             "type": "main",
             "index": 0
           }
@@ -572,14 +557,14 @@
         ],
         [
           {
-            "node": "Approve & Update Ledger Status",
+            "node": "Approve and Update Ledger Status",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Approve & Update Ledger Status",
+            "node": "Approve and Update Ledger Status",
             "type": "main",
             "index": 0
           }
@@ -590,7 +575,7 @@
       "main": [
         [
           {
-            "node": "Create Gmail Draft (Never Send)",
+            "node": "Create Gmail Draft Never Send",
             "type": "main",
             "index": 0
           }
@@ -614,5 +599,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

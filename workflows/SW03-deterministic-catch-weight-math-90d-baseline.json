@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "c64c4516-b910-561f-91c0-4cef955b8705",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S2-SW03: Deterministic Catch-Weight Math and 90-Day Baseline Engine\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. 90-Day Rolling Baseline Lookup: Queries rolling 90-day normalized unit costs per vendor/SKU/UOM. Isolates baseline stats before deterministic math runs.\n2. Deterministic Catch-Weight Math and Anti-Hallucination Guard: qty_milli math (\u00b11c), credit-note (50.00)to-5000, footer check and \u00b15% variance. Math error sets hallucinationDetected=true and QUARANTINED_MATH_ERROR (no auto-fix).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 992
+      }
+    },
+    {
+      "id": "505fa18c-4d77-5411-8d5a-021bb81e1492",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. 90-Day Rolling Baseline Lookup\n\nQueries rolling 90-day normalized unit costs per vendor/SKU/UOM. Isolates baseline stats before deterministic math runs.",
+        "width": 480,
+        "height": 384,
+        "color": 7
+      }
+    },
+    {
+      "id": "5bb1617e-75a7-5864-9cbe-d67d074d5042",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        528,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Deterministic Catch-Weight Math and Anti-Hallucination Guard\n\nqty_milli math (\u00b11c), credit-note (50.00)to-5000, footer check and \u00b15% variance. Math error sets hallucinationDetected=true and QUARANTINED_MATH_ERROR (no auto-fix).",
+        "width": 736,
+        "height": 384,
+        "color": 7
+      }
+    },
+    {
       "id": "4eeea47d-90d7-41fe-8e77-b255f247819a",
       "name": "Receive Raw Extracted Invoice",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        320
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -37,8 +84,8 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        540,
-        320
+        320,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -47,23 +94,18 @@
           "queryReplacement": "={{ [$('Receive Raw Extracted Invoice').item.json.raw_invoice_json?.vendor || 'UNKNOWN'] }}"
         }
       },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
-        }
-      },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
     },
     {
       "id": "9620830c-7d9a-48c4-a22a-0d2c8a09cffc",
-      "name": "Catch-Weight Math & \u00b15% Engine",
+      "name": "Catch-Weight Math and 5 Pct Engine",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
-        320
+        592,
+        192
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -78,19 +120,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1200,
-        320
+        848,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "INSERT INTO invoice_audits (logical_key, raw_llm_json, discrepancies_json, status) VALUES ($1, $2::jsonb, $3::jsonb, $4) ON CONFLICT (logical_key) DO UPDATE SET discrepancies_json = EXCLUDED.discrepancies_json, status = EXCLUDED.status, updated_at = NOW() RETURNING logical_key, status;",
         "options": {
-          "queryReplacement": "={{ [$('Catch-Weight Math & \u00b15% Engine').item.json.logical_key, JSON.stringify($('Catch-Weight Math & \u00b15% Engine').item.json.raw_llm_json), JSON.stringify($('Catch-Weight Math & \u00b15% Engine').item.json.discrepancies), $('Catch-Weight Math & \u00b15% Engine').item.json.status === 'AUTO_APPROVED' ? 'AUTO_APPROVED' : ($('Catch-Weight Math & \u00b15% Engine').item.json.hallucinationDetected ? 'QUARANTINED_MATH_ERROR' : 'PENDING_REVIEW')] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+          "queryReplacement": "={{ [$('Catch-Weight Math and 5 Pct Engine').item.json.logical_key, JSON.stringify($('Catch-Weight Math and 5 Pct Engine').item.json.raw_llm_json), JSON.stringify($('Catch-Weight Math and 5 Pct Engine').item.json.discrepancies), $('Catch-Weight Math and 5 Pct Engine').item.json.status === 'AUTO_APPROVED' ? 'AUTO_APPROVED' : ($('Catch-Weight Math and 5 Pct Engine').item.json.hallucinationDetected ? 'QUARANTINED_MATH_ERROR' : 'PENDING_REVIEW')] }}"
         }
       },
       "retryOnFail": true,
@@ -103,8 +140,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        1520,
-        320
+        1104,
+        192
       ],
       "parameters": {
         "mode": "manual",
@@ -114,79 +151,47 @@
             {
               "id": "lk",
               "name": "logical_key",
-              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.logical_key }}",
+              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.logical_key }}",
               "type": "string"
             },
             {
               "id": "vn",
               "name": "vendor_norm",
-              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.vendor_norm }}",
+              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.vendor_norm }}",
               "type": "string"
             },
             {
               "id": "st",
               "name": "status",
-              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.status }}",
+              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.status }}",
               "type": "string"
             },
             {
               "id": "hd",
               "name": "hallucinationDetected",
-              "value": "={{ Boolean($('Catch-Weight Math & \u00b15% Engine').item.json.hallucinationDetected) }}",
+              "value": "={{ Boolean($('Catch-Weight Math and 5 Pct Engine').item.json.hallucinationDetected) }}",
               "type": "boolean"
             },
             {
               "id": "gt",
               "name": "grand_total_cents",
-              "value": "={{ Number($('Catch-Weight Math & \u00b15% Engine').item.json.grand_total_cents) }}",
+              "value": "={{ Number($('Catch-Weight Math and 5 Pct Engine').item.json.grand_total_cents) }}",
               "type": "number"
             },
             {
               "id": "ds",
               "name": "discrepancies",
-              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.discrepancies }}",
+              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.discrepancies }}",
               "type": "array"
             },
             {
               "id": "nl",
               "name": "normalized_lines",
-              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.normalized_lines }}",
+              "value": "={{ $('Catch-Weight Math and 5 Pct Engine').item.json.normalized_lines }}",
               "type": "array"
             }
           ]
         }
-      }
-    },
-    {
-      "id": "cc89d041-d2b9-4dfc-ba80-d9a205e6bdd2",
-      "name": "Sticky Note d5f49c82",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        180
-      ],
-      "parameters": {
-        "content": "## 1. 90-Day Rolling Baseline Lookup\n- Queries rolling 90-day normalized unit costs per vendor/SKU/UOM\n- Isolates baseline stats before deterministic math runs",
-        "color": 5,
-        "width": 560,
-        "height": 300
-      }
-    },
-    {
-      "id": "68bf6e6f-a594-46a8-bcad-cd84547862b4",
-      "name": "Sticky Note 895f8657",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        800,
-        180
-      ],
-      "parameters": {
-        "content": "## 2. Deterministic Catch-Weight Math & Anti-Hallucination Guard\n- qty_milli math (\u00b11c), credit-note (50.00)->-5000, footer check & \u00b15% variance\n- Math error sets hallucinationDetected=true & QUARANTINED_MATH_ERROR (no auto-fix)",
-        "color": 4,
-        "width": 920,
-        "height": 300
       }
     }
   ],
@@ -206,14 +211,14 @@
       "main": [
         [
           {
-            "node": "Catch-Weight Math & \u00b15% Engine",
+            "node": "Catch-Weight Math and 5 Pct Engine",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Catch-Weight Math & \u00b15% Engine": {
+    "Catch-Weight Math and 5 Pct Engine": {
       "main": [
         [
           {
@@ -241,5 +246,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

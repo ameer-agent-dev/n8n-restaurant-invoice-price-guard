@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "6cf6d2cd-6812-5e75-9f44-1e17699bbcd1",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S2-SW01: Invoice Ingestion and Two-Layer Dedupe Gate\n\n### How it works\n\nBuilt for multi-vendor restaurant supplier invoice intake, catch-weight verification, and 90-day food-cost price-creep protection. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Phase Router (Passthrough Binary): Supports PRE_EXTRACTION (binary) and POST_EXTRACTION (logical). Rejects <25KB logos, signatures, promos, and menus.\n2. Pre-Extraction Archive and Binary SHA-256 Dedupe: Extracts PDF page count + archives immutable raw PDF to Drive. Hashes binary buffer directly via Crypto node and checks Postgres.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision invoice_ledger, invoice_lines, invoice_audits, error_cooldowns, pipeline_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, Gmail OAuth2, Google Drive OAuth2, WhatsApp Business Cloud, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a catch-weight protein invoice showing an 11 percent unit-cost jump plus a math-mismatch payload where qty times unit price disagrees with line total.\n\n### Customization\n\n- Tune the 5 percent rolling baseline variance threshold, 10-page Vision packet limit, or 25 KB attachment logo filter in the configuration nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 976
+      }
+    },
+    {
+      "id": "b33622d7-89c2-5ef8-8227-edf7818d3f0b",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Phase Router (Passthrough Binary)\n\nSupports PRE_EXTRACTION (binary) and POST_EXTRACTION (logical). Rejects <25KB logos, signatures, promos, and menus.",
+        "width": 480,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
+      "id": "a6ab8e07-fa66-5db6-b70d-ca60c4367869",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        528,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Pre-Extraction Archive and Binary SHA-256 Dedupe\n\nExtracts PDF page count + archives immutable raw PDF to Drive. Hashes binary buffer directly via Crypto node and checks Postgres.",
+        "width": 1504,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
       "id": "68344418-aa7e-48e7-96f1-02c2ab57a8f1",
-      "name": "Receive Invoice File / Gate",
+      "name": "Receive Invoice File Gate",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        340
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "passthrough"
@@ -17,12 +64,12 @@
     },
     {
       "id": "d147068b-bf30-43c6-a6f3-aa1444994758",
-      "name": "Route Pre vs Post Gate",
+      "name": "Route Pre vs POST Gate",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        540,
-        340
+        320,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -86,12 +133,12 @@
     },
     {
       "id": "f4532080-259a-4137-9dc7-7f1f49a591b7",
-      "name": "Valid Invoice (>= 25KB)?",
+      "name": "Valid Invoice Over 25KB",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        880,
-        220
+        592,
+        192
       ],
       "parameters": {
         "conditions": {
@@ -104,7 +151,7 @@
           "conditions": [
             {
               "id": "sz",
-              "leftValue": "={{ Number($('Receive Invoice File / Gate').item.json.file_size_bytes || 0) }}",
+              "leftValue": "={{ Number($('Receive Invoice File Gate').item.json.file_size_bytes || 0) }}",
               "operator": {
                 "type": "number",
                 "operation": "gte"
@@ -113,7 +160,7 @@
             },
             {
               "id": "no-promo",
-              "leftValue": "={{ !/logo|signature|menu|promo|banner/i.test(String($('Receive Invoice File / Gate').item.json.file_name || '')) }}",
+              "leftValue": "={{ !/logo|signature|menu|promo|banner/i.test(String($('Receive Invoice File Gate').item.json.file_name || '')) }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
@@ -128,12 +175,12 @@
     },
     {
       "id": "acfb9218-460f-4068-83be-bf726f259c34",
-      "name": "Inspect PDF Text & Pages",
+      "name": "Inspect PDF Text and Pages",
       "type": "n8n-nodes-base.extractFromFile",
       "typeVersion": 1.2,
       "position": [
-        1180,
-        220
+        848,
+        192
       ],
       "parameters": {
         "operation": "pdf",
@@ -149,15 +196,15 @@
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
       "position": [
-        1480,
-        220
+        1104,
+        192
       ],
       "parameters": {
         "resource": "file",
         "operation": "upload",
         "authentication": "oAuth2",
         "inputDataFieldName": "data",
-        "name": "={{ $('Receive Invoice File / Gate').item.json.file_name || 'invoice.pdf' }}",
+        "name": "={{ $('Receive Invoice File Gate').item.json.file_name || 'invoice.pdf' }}",
         "driveId": {
           "__rl": true,
           "mode": "list",
@@ -175,12 +222,7 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "googleDriveOAuth2Api": {
-          "name": "Google Drive OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "427c9af3-d819-4950-ab07-8f32e1ab0c35",
@@ -188,8 +230,8 @@
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 2,
       "position": [
-        1780,
-        220
+        1360,
+        192
       ],
       "parameters": {
         "action": "hash",
@@ -206,19 +248,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        2080,
-        220
+        1616,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "SELECT id, status, drive_url FROM invoice_ledger WHERE binary_hash = $1 LIMIT 1;",
         "options": {
           "queryReplacement": "={{ [$('Compute Binary SHA-256').item.json.binary_hash] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
         }
       },
       "retryOnFail": true,
@@ -231,8 +268,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        2380,
-        340
+        1872,
+        192
       ],
       "parameters": {
         "mode": "manual",
@@ -242,25 +279,25 @@
             {
               "id": "ph",
               "name": "gatePhase",
-              "value": "={{ $('Receive Invoice File / Gate').item.json.gatePhase }}",
+              "value": "={{ $('Receive Invoice File Gate').item.json.gatePhase }}",
               "type": "string"
             },
             {
               "id": "bh",
               "name": "binary_hash",
-              "value": "={{ $('Compute Binary SHA-256').item.json?.binary_hash || $('Receive Invoice File / Gate').item.json.binary_hash || '' }}",
+              "value": "={{ $('Compute Binary SHA-256').item.json?.binary_hash || $('Receive Invoice File Gate').item.json.binary_hash || '' }}",
               "type": "string"
             },
             {
               "id": "url",
               "name": "drive_url",
-              "value": "={{ $('Archive Raw Invoice to Drive').item.json?.webViewLink || $('Receive Invoice File / Gate').item.json.drive_url || '' }}",
+              "value": "={{ $('Archive Raw Invoice to Drive').item.json?.webViewLink || $('Receive Invoice File Gate').item.json.drive_url || '' }}",
               "type": "string"
             },
             {
               "id": "pg",
               "name": "page_count",
-              "value": "={{ Number($('Inspect PDF Text & Pages').item.json?.numpages || 1) }}",
+              "value": "={{ Number($('Inspect PDF Text and Pages').item.json?.numpages || 1) }}",
               "type": "number"
             },
             {
@@ -272,7 +309,7 @@
             {
               "id": "rev",
               "name": "is_revised_invoice",
-              "value": "={{ Boolean($('Layer 2 Logical Key Check').item.json?.id && $('Layer 2 Logical Key Check').item.json.binary_hash !== $('Receive Invoice File / Gate').item.json.binary_hash) }}",
+              "value": "={{ Boolean($('Layer 2 Logical Key Check').item.json?.id && $('Layer 2 Logical Key Check').item.json.binary_hash !== $('Receive Invoice File Gate').item.json.binary_hash) }}",
               "type": "boolean"
             }
           ]
@@ -285,8 +322,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        1180,
-        440
+        848,
+        416
       ],
       "parameters": {
         "mode": "manual",
@@ -315,91 +352,38 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        880,
-        700
+        592,
+        416
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "SELECT id, binary_hash, grand_total_cents, status FROM invoice_ledger WHERE logical_key = $1 LIMIT 1;",
         "options": {
-          "queryReplacement": "={{ [String($('Receive Invoice File / Gate').item.json.vendor_norm || '').toUpperCase() + '|' + String($('Receive Invoice File / Gate').item.json.invoice_no || '').trim() + '|' + String($('Receive Invoice File / Gate').item.json.invoice_date || '')] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+          "queryReplacement": "={{ [String($('Receive Invoice File Gate').item.json.vendor_norm || '').toUpperCase() + '|' + String($('Receive Invoice File Gate').item.json.invoice_no || '').trim() + '|' + String($('Receive Invoice File Gate').item.json.invoice_date || '')] }}"
         }
       },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
-    },
-    {
-      "id": "7f0c7466-7172-4660-a26f-b7ab3ce69652",
-      "name": "Sticky Note 0a2d4da1",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        100
-      ],
-      "parameters": {
-        "content": "## 1. Phase Router (Passthrough Binary)\n- Supports PRE_EXTRACTION (binary) and POST_EXTRACTION (logical)\n- Rejects <25KB logos, signatures, promos, and menus",
-        "color": 5,
-        "width": 520,
-        "height": 460
-      }
-    },
-    {
-      "id": "8e02931b-2bff-40c6-acbf-c0c07545c970",
-      "name": "Sticky Note b1b5f2d8",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        780,
-        100
-      ],
-      "parameters": {
-        "content": "## 2. Pre-Extraction Archive & Binary SHA-256 Dedupe\n- Extracts PDF page count + archives immutable raw PDF to Drive\n- Hashes binary buffer directly via Crypto node & checks Postgres",
-        "color": 4,
-        "width": 1760,
-        "height": 460
-      }
-    },
-    {
-      "id": "584392e3-35c6-4ba1-a396-e8865667dedc",
-      "name": "Sticky Note ff02a604",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        780,
-        600
-      ],
-      "parameters": {
-        "content": "## 3. Post-Extraction Logical Key & Revised Invoice Guard\n- Checks (vendor, invoice_no, date) in invoice_ledger\n- Flags revised invoices whose binary hash differs from original",
-        "color": 5,
-        "width": 660,
-        "height": 240
-      }
     }
   ],
   "connections": {
-    "Receive Invoice File / Gate": {
+    "Receive Invoice File Gate": {
       "main": [
         [
           {
-            "node": "Route Pre vs Post Gate",
+            "node": "Route Pre vs POST Gate",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route Pre vs Post Gate": {
+    "Route Pre vs POST Gate": {
       "main": [
         [
           {
-            "node": "Valid Invoice (>= 25KB)?",
+            "node": "Valid Invoice Over 25KB",
             "type": "main",
             "index": 0
           }
@@ -420,11 +404,11 @@
         ]
       ]
     },
-    "Valid Invoice (>= 25KB)?": {
+    "Valid Invoice Over 25KB": {
       "main": [
         [
           {
-            "node": "Inspect PDF Text & Pages",
+            "node": "Inspect PDF Text and Pages",
             "type": "main",
             "index": 0
           }
@@ -438,7 +422,7 @@
         ]
       ]
     },
-    "Inspect PDF Text & Pages": {
+    "Inspect PDF Text and Pages": {
       "main": [
         [
           {
@@ -499,5 +483,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }
