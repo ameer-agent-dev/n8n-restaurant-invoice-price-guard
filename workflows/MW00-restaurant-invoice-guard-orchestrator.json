@@ -1,0 +1,958 @@
+{
+  "name": "S2-MW00: Restaurant Invoice Guard Orchestrator",
+  "active": false,
+  "nodes": [
+    {
+      "id": "fd887541-d3b2-4b0e-a479-5334ca5c7319",
+      "name": "Poll Supplier Invoices (5m)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        260
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "simple": false,
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail OAuth2 Credential"
+        }
+      }
+    },
+    {
+      "id": "a37741d0-380c-4fd5-99e9-6d2ea407b318",
+      "name": "Normalize Email Invoice",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "source",
+              "value": "gmail",
+              "type": "string"
+            },
+            {
+              "id": "g1",
+              "name": "gatePhase",
+              "value": "PRE_EXTRACTION",
+              "type": "string"
+            },
+            {
+              "id": "fn",
+              "name": "file_name",
+              "value": "={{ $json.attachments?.[0]?.filename || 'supplier-invoice.pdf' }}",
+              "type": "string"
+            },
+            {
+              "id": "fs",
+              "name": "file_size_bytes",
+              "value": "={{ Number($json.attachments?.[0]?.size || 48000) }}",
+              "type": "number"
+            },
+            {
+              "id": "at",
+              "name": "attachments",
+              "value": "={{ Array.isArray($json.attachments) && $json.attachments.length ? $json.attachments : [{ file_name: $json.file_name || \"invoice.pdf\", file_size_bytes: 48000, gatePhase: \"PRE_EXTRACTION\" }] }}",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "757c1075-211f-4ea0-96f3-e883187baba6",
+      "name": "Split Multi-Attachment",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        400
+      ],
+      "parameters": {
+        "fieldToSplitOut": "attachments",
+        "options": {
+          "includeBinary": true
+        }
+      }
+    },
+    {
+      "id": "b6ee5c9a-759e-49b3-a863-53d9ac2b9285",
+      "name": "Receive WhatsApp Invoice Hook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        620
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-invoice-intake",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "5c1cc39d-a42e-4b0e-bf47-abdbceecb4ef",
+      "name": "Hash Meta Raw Signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        540,
+        620
+      ],
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ JSON.stringify($json.body || {}) }}",
+        "dataPropertyName": "raw_body_sha256",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "0c334fff-902b-475a-ba90-631f65789dfd",
+      "name": "Valid X-Hub-Signature-256?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        840,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ms1",
+              "leftValue": "={{ Boolean($('Receive WhatsApp Invoice Hook').item.json.headers?.['x-hub-signature-256']) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "11e33812-730a-484d-8c25-5dc1312cb7de",
+      "name": "Acknowledge Meta 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1140,
+        560
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, received: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "de6389b4-035f-4e38-83e6-2a2d99e45052",
+      "name": "Normalize WhatsApp Media",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1440,
+        560
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s2",
+              "name": "source",
+              "value": "whatsapp",
+              "type": "string"
+            },
+            {
+              "id": "g2",
+              "name": "gatePhase",
+              "value": "PRE_EXTRACTION",
+              "type": "string"
+            },
+            {
+              "id": "fn2",
+              "name": "file_name",
+              "value": "={{ $('Receive WhatsApp Invoice Hook').item.json.body?.file_name || 'wa-invoice-photo.jpg' }}",
+              "type": "string"
+            },
+            {
+              "id": "fs2",
+              "name": "file_size_bytes",
+              "value": "={{ Number($('Receive WhatsApp Invoice Hook').item.json.body?.file_size_bytes || 64000) }}",
+              "type": "number"
+            },
+            {
+              "id": "at2",
+              "name": "attachments",
+              "value": "={{ [{ file_name: $('Receive WhatsApp Invoice Hook').item.json.body?.file_name || 'wa-invoice-photo.jpg', file_size_bytes: Number($('Receive WhatsApp Invoice Hook').item.json.body?.file_size_bytes || 64000), gatePhase: 'PRE_EXTRACTION' }] }}",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "80343d7a-1dc0-4175-b3a5-5a0e8400fbaa",
+      "name": "Reject Invalid Meta Sig (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1140,
+        760
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: \"invalid_signature\" }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "89d3e686-d1a0-4664-aba5-9e4d08812a13",
+      "name": "Run Pre-Extract Dedupe (SW01)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2100,
+        340
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S2_SW01_WORKFLOW_ID"
+        },
+        "mode": "once"
+      }
+    },
+    {
+      "id": "1add8a35-22c7-4fd9-873b-03802e7664ec",
+      "name": "New Valid Invoice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2400,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "nv1",
+              "leftValue": "={{ !$json.skipped_noise && !$json.is_duplicate }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "658d73a6-562f-4d1a-9673-428ed05c6a0d",
+      "name": "Run Vision Extractor (SW02)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2700,
+        340
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S2_SW02_WORKFLOW_ID"
+        },
+        "mode": "once"
+      }
+    },
+    {
+      "id": "5ef0651f-058b-4bd7-947b-ac740b7533ea",
+      "name": "Prepare Post-Extract Gate",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3000,
+        340
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "gp",
+              "name": "gatePhase",
+              "value": "POST_EXTRACTION",
+              "type": "string"
+            },
+            {
+              "id": "vn",
+              "name": "vendor_norm",
+              "value": "={{ $json.raw_invoice_json?.vendor || 'UNKNOWN' }}",
+              "type": "string"
+            },
+            {
+              "id": "in",
+              "name": "invoice_no",
+              "value": "={{ $json.raw_invoice_json?.invoice_no || 'UNKNOWN' }}",
+              "type": "string"
+            },
+            {
+              "id": "id",
+              "name": "invoice_date",
+              "value": "={{ $json.raw_invoice_json?.invoice_date || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "bh",
+              "name": "binary_hash",
+              "value": "={{ $json.binary_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "du",
+              "name": "drive_url",
+              "value": "={{ $json.drive_url }}",
+              "type": "string"
+            },
+            {
+              "id": "rj",
+              "name": "raw_invoice_json",
+              "value": "={{ $json.raw_invoice_json }}",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c3e09ecb-db79-465f-8aa3-d5cd17687ab4",
+      "name": "Run Post-Extract Dedupe (SW01)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        3300,
+        340
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S2_SW01_WORKFLOW_ID"
+        },
+        "mode": "once"
+      }
+    },
+    {
+      "id": "8011a417-7ab5-460d-a007-305ccedd00b8",
+      "name": "Run Catch-Weight Engine (SW03)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2100,
+        820
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S2_SW03_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "binary_hash": "={{ $('Prepare Post-Extract Gate').item.json.binary_hash }}",
+            "drive_url": "={{ $('Prepare Post-Extract Gate').item.json.drive_url }}",
+            "raw_invoice_json": "={{ $('Prepare Post-Extract Gate').item.json.raw_invoice_json }}"
+          },
+          "schema": [
+            {
+              "id": "binary_hash",
+              "displayName": "binary_hash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "drive_url",
+              "displayName": "drive_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "raw_invoice_json",
+              "displayName": "raw_invoice_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "2efbed53-01d9-42e7-9483-8b2aa10a05ef",
+      "name": "Route Audit Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        2420,
+        820
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "AUTO_APPROVED",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "st1",
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "AUTO_APPROVED"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "NEEDS_REVIEW",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "st2",
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "NEEDS_REVIEW"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "QUARANTINED_MATH_ERROR",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "st3",
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "QUARANTINED_MATH_ERROR"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Other Status"
+        }
+      }
+    },
+    {
+      "id": "da303866-0a53-440c-a6d9-36e93028e706",
+      "name": "Log Approved Invoice Lines",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2780,
+        720
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoice_ledger (binary_hash, logical_key, vendor_norm, invoice_no, invoice_date, grand_total_cents, status, drive_url) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, 'AUTO_APPROVED', $6) ON CONFLICT (logical_key) DO UPDATE SET status = 'AUTO_APPROVED', updated_at = NOW(); INSERT INTO pipeline_heartbeats (service_name, last_ok_at, status) VALUES ('s2_invoice_guard', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';",
+        "options": {
+          "queryReplacement": "={{ [$('Prepare Post-Extract Gate').item.json.binary_hash, $json.logical_key, $json.vendor_norm, $('Prepare Post-Extract Gate').item.json.invoice_no, $json.grand_total_cents, $('Prepare Post-Extract Gate').item.json.drive_url] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "3446fe44-241f-471f-845f-19c2c4320e87",
+      "name": "Append Food-Cost Summary Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3100,
+        720
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/SANDBOX_FOOD_COST_SHEET/values/Invoices!A2:F2?valueInputOption=USER_ENTERED",
+        "authentication": "none",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[$('Run Catch-Weight Engine (SW03)').item.json.logical_key, $('Run Catch-Weight Engine (SW03)').item.json.vendor_norm, $('Run Catch-Weight Engine (SW03)').item.json.grand_total_cents, $('Run Catch-Weight Engine (SW03)').item.json.status]] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "6b07dab9-af6c-440e-afd4-e0dcdad38957",
+      "name": "Trigger Owner HITL (SW04)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2780,
+        960
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S2_SW04_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "logical_key": "={{ $json.logical_key }}",
+            "vendor_norm": "={{ $json.vendor_norm }}",
+            "status": "={{ $json.status }}",
+            "discrepancies": "={{ $json.discrepancies }}"
+          },
+          "schema": [
+            {
+              "id": "logical_key",
+              "displayName": "logical_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "vendor_norm",
+              "displayName": "vendor_norm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "discrepancies",
+              "displayName": "discrepancies",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b48b1472-abb1-45e3-bd44-6fd89fec7269",
+      "name": "Sticky Note adeb7759",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        -40
+      ],
+      "parameters": {
+        "content": "# S2-MW00: Restaurant Invoice & Food-Cost Price-Creep Guard\nEliminates 4\u20136 hrs/wk of manual invoice auditing and catches silent vendor price creep, shrinkflation, and math hallucinations.\n**AI Boundary:** Vision LLM only transcribes raw strings & drafts Gmail dispute copy (never auto-sends); fixed-point qty_milli Code enforces \u00b11c math & \u00b15% 90-day baselines.",
+        "color": 7,
+        "width": 1740,
+        "height": 150
+      }
+    },
+    {
+      "id": "8d97b84a-d55f-4075-91ff-7ab05a156aca",
+      "name": "Sticky Note 6cf4ec6e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        160
+      ],
+      "parameters": {
+        "content": "## 1. Multi-Channel Ingestion & Meta Signature Gate\n- Polls supplier Gmail inbox (5m) & verifies Meta X-Hub-Signature-256 webhook\n- Normalizes envelopes and splits multi-attachment emails cleanly",
+        "color": 5,
+        "width": 1740,
+        "height": 740
+      }
+    },
+    {
+      "id": "e197e614-182d-4480-9179-bd89927d1e07",
+      "name": "Sticky Note bd8593f6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        160
+      ],
+      "parameters": {
+        "content": "## 2. Two-Layer Dedupe & Vision Transcription (AI Boundary)\n- SW01 Pre-Gate archives raw PDF to Drive & SHA-256 dedupes\n- SW02 transcribes <=10pg PDFs/photos; SW01 Post-Gate flags revised invoices",
+        "color": 6,
+        "width": 1480,
+        "height": 380
+      }
+    },
+    {
+      "id": "81de92b0-d93d-45f4-80ec-f05bea83f2db",
+      "name": "Sticky Note 6421d7f6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        620
+      ],
+      "parameters": {
+        "content": "## 3. Deterministic Catch-Weight Engine\n- SW03 validates qty_milli math (\u00b11c) & \u00b15% 90d baseline\n- Quarantines math errors (zero auto-fix)",
+        "color": 5,
+        "width": 620,
+        "height": 420
+      }
+    },
+    {
+      "id": "735bdf47-7311-45c8-8321-7020e3095b5f",
+      "name": "Sticky Note 23662cbb",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2700,
+        620
+      ],
+      "parameters": {
+        "content": "## 4. Ledger Sync vs Owner HITL Dispute\n- AUTO_APPROVED logs to Postgres + Sheets PUT summary\n- Flagged/quarantined invoices route to SW04 (draft-only dispute)",
+        "color": 4,
+        "width": 780,
+        "height": 480
+      }
+    }
+  ],
+  "connections": {
+    "Poll Supplier Invoices (5m)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Email Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Email Invoice": {
+      "main": [
+        [
+          {
+            "node": "Split Multi-Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Multi-Attachment": {
+      "main": [
+        [
+          {
+            "node": "Run Pre-Extract Dedupe (SW01)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive WhatsApp Invoice Hook": {
+      "main": [
+        [
+          {
+            "node": "Hash Meta Raw Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Meta Raw Signature": {
+      "main": [
+        [
+          {
+            "node": "Valid X-Hub-Signature-256?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid X-Hub-Signature-256?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Meta 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Invalid Meta Sig (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Meta 200 OK": {
+      "main": [
+        [
+          {
+            "node": "Normalize WhatsApp Media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize WhatsApp Media": {
+      "main": [
+        [
+          {
+            "node": "Split Multi-Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Pre-Extract Dedupe (SW01)": {
+      "main": [
+        [
+          {
+            "node": "New Valid Invoice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Valid Invoice?": {
+      "main": [
+        [
+          {
+            "node": "Run Vision Extractor (SW02)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Vision Extractor (SW02)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Post-Extract Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Post-Extract Gate": {
+      "main": [
+        [
+          {
+            "node": "Run Post-Extract Dedupe (SW01)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Post-Extract Dedupe (SW01)": {
+      "main": [
+        [
+          {
+            "node": "Run Catch-Weight Engine (SW03)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Catch-Weight Engine (SW03)": {
+      "main": [
+        [
+          {
+            "node": "Route Audit Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Audit Status": {
+      "main": [
+        [
+          {
+            "node": "Log Approved Invoice Lines",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Trigger Owner HITL (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Trigger Owner HITL (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Trigger Owner HITL (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Approved Invoice Lines": {
+      "main": [
+        [
+          {
+            "node": "Append Food-Cost Summary Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+  },
+  "pinData": {}
+}

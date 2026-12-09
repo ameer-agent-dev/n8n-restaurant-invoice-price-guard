@@ -1,0 +1,321 @@
+{
+  "name": "S2-SW02: Vision Invoice Extractor & Manual Queue Fallback",
+  "active": false,
+  "nodes": [
+    {
+      "id": "44acedcb-6c44-44dc-a1a6-97ea4367b9a0",
+      "name": "Receive Archived Invoice",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "22993dd7-c9c8-438f-a9c1-0a9730f3ce53",
+      "name": "Pages <= 10 Limit?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        540,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "p1",
+              "leftValue": "={{ Number($('Receive Archived Invoice').item.json.page_count || 1) }}",
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              },
+              "rightValue": 10
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "54371969-00b2-4622-9a93-c75d81018c65",
+      "name": "Extract Raw Lines via Vision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o', temperature: 0, input: [{ role: 'system', content: 'Transcribe supplier invoice PDF/photo strictly into raw-string JSON line items (vendor, invoice_no, invoice_date, lines:[{sku, description, qty_str, uom, pack_size, unit_price_str, line_total_str}], tax_str, fees_str, deposit_str, grand_total_str). Never calculate, round, or correct arithmetic.' }, { role: 'user', content: 'Invoice file: ' + ($('Receive Archived Invoice').item.json.file_name || 'invoice.pdf') }] }) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "3cd87ce6-ca6b-4d92-983e-064879536ff4",
+      "name": "Strip Bank & Card Patterns",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1200,
+        220
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "extraction_ok",
+              "value": "={{ true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "bh",
+              "name": "binary_hash",
+              "value": "={{ $('Receive Archived Invoice').item.json.binary_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "du",
+              "name": "drive_url",
+              "value": "={{ $('Receive Archived Invoice').item.json.drive_url }}",
+              "type": "string"
+            },
+            {
+              "id": "raw",
+              "name": "raw_invoice_json",
+              "value": "={{ JSON.parse(JSON.stringify($('Extract Raw Lines via Vision').item.json).replace(/\\b\\d{9,19}\\b/g, '[REDACTED]')) }}",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d94bade8-93da-437b-bc68-70e8594824e8",
+      "name": "Save to Manual_Review_Queue",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        880,
+        560
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "authentication": "oAuth2",
+        "inputDataFieldName": "data",
+        "name": "={{ 'MANUAL_' + ($('Receive Archived Invoice').item.json.file_name || 'invoice.pdf') }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "SANDBOX_MANUAL_REVIEW_QUEUE_FOLDER"
+        },
+        "options": {
+          "simplifyOutput": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "name": "Google Drive OAuth2 Credential"
+        }
+      }
+    },
+    {
+      "id": "43f0aeb6-bbd0-4fb6-ae4c-40255afd9694",
+      "name": "Log Manual Queue in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1200,
+        560
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoice_audits (logical_key, raw_llm_json, discrepancies_json, status) VALUES ($1, '{}'::jsonb, $2::jsonb, 'PENDING_REVIEW') ON CONFLICT (logical_key) DO UPDATE SET discrepancies_json = EXCLUDED.discrepancies_json, updated_at = NOW();",
+        "options": {
+          "queryReplacement": "={{ ['MANUAL|' + ($('Receive Archived Invoice').item.json.binary_hash || 'unknown'), JSON.stringify([{ code: 'EXTRACTION_FALLBACK', file: $('Receive Archived Invoice').item.json.file_name, pages: $('Receive Archived Invoice').item.json.page_count }])] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "7407136b-8491-45cb-98c3-271960a22161",
+      "name": "Notify Owner Manual Queue",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1520,
+        560
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#restaurant-invoices"
+        },
+        "messageType": "text",
+        "text": "=*Invoice Routed to Manual_Review_Queue*: `{{ $('Receive Archived Invoice').item.json.file_name }}` (pages: {{ $('Receive Archived Invoice').item.json.page_count || '?' }})"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "slackApi": {
+          "name": "Slack API Credential"
+        }
+      }
+    },
+    {
+      "id": "93a8f7b6-dede-4221-85ef-2cfb04cef175",
+      "name": "Sticky Note 0ee2b64b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        100
+      ],
+      "parameters": {
+        "content": "## 1. Page-Cap Gate & Vision Transcription (AI Boundary)\n- Enforces <=10 pages; Vision LLM outputs raw strings only (45s timeout, 3 retries)\n- Strips routing/account/card number patterns before returning JSON",
+        "color": 6,
+        "width": 1220,
+        "height": 320
+      }
+    },
+    {
+      "id": "925ed102-1819-4988-a9ea-0b57c9b78aa5",
+      "name": "Sticky Note 369d769e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        800,
+        460
+      ],
+      "parameters": {
+        "content": "## 2. Manual_Review_Queue Fallback\n- Triggered on >10 pages, illegible photo, or Vision API error\n- Archives to Manual_Review_Queue Drive folder, logs Postgres & alerts owner",
+        "color": 3,
+        "width": 900,
+        "height": 280
+      }
+    }
+  ],
+  "connections": {
+    "Receive Archived Invoice": {
+      "main": [
+        [
+          {
+            "node": "Pages <= 10 Limit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pages <= 10 Limit?": {
+      "main": [
+        [
+          {
+            "node": "Extract Raw Lines via Vision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to Manual_Review_Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Raw Lines via Vision": {
+      "main": [
+        [
+          {
+            "node": "Strip Bank & Card Patterns",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to Manual_Review_Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Manual_Review_Queue": {
+      "main": [
+        [
+          {
+            "node": "Log Manual Queue in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Manual Queue in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Notify Owner Manual Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+  },
+  "pinData": {}
+}

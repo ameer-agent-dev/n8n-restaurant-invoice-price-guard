@@ -1,0 +1,245 @@
+{
+  "name": "S2-SW03: Deterministic Catch-Weight Math & 90-Day Baseline Engine",
+  "active": false,
+  "nodes": [
+    {
+      "id": "4eeea47d-90d7-41fe-8e77-b255f247819a",
+      "name": "Receive Raw Extracted Invoice",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        320
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "binary_hash",
+              "type": "string"
+            },
+            {
+              "name": "drive_url",
+              "type": "string"
+            },
+            {
+              "name": "raw_invoice_json",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9d513139-6452-47d2-8033-a7229f325f00",
+      "name": "Fetch 90-Day Rolling Baseline",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        540,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT sku, uom_norm, ROUND(AVG(normalized_unit_cost_cents))::bigint AS baseline_unit_cost_cents, COUNT(*) AS sample_count FROM invoice_lines WHERE vendor_norm = UPPER(TRIM($1)) AND logged_at >= NOW() - INTERVAL '90 days' GROUP BY sku, uom_norm;",
+        "options": {
+          "queryReplacement": "={{ [$('Receive Raw Extracted Invoice').item.json.raw_invoice_json?.vendor || 'UNKNOWN'] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "9620830c-7d9a-48c4-a22a-0d2c8a09cffc",
+      "name": "Catch-Weight Math & \u00b15% Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const req = $('Receive Raw Extracted Invoice').first().json || {};\nconst raw = req.raw_invoice_json || {};\nconst baselines = $('Fetch 90-Day Rolling Baseline').all().map((i) => i.json || {});\nconst baseMap = {};\nfor (const b of baselines) {\n  if (b.sku) baseMap[String(b.sku).toUpperCase() + '|' + String(b.uom_norm || 'EA').toUpperCase()] = Number(b.baseline_unit_cost_cents || 0);\n}\nconst escFormula = (v) => (/^[=+\\-@]/.test(String(v || '')) ? \"'\" + String(v) : String(v || ''));\nconst parseCents = (v) => {\n  const s = String(v ?? '0').trim();\n  const isParenNeg = /^\\(.*\\)$/.test(s);\n  const cleaned = s.replace(/[$,()\\s]/g, '');\n  const num = Number(cleaned);\n  if (!Number.isFinite(num)) return 0;\n  const c = Math.round(num * 100);\n  return isParenNeg ? -Math.abs(c) : c;\n};\nconst vendorNorm = String(raw.vendor || 'UNKNOWN').trim().toUpperCase();\nconst invoiceNo = escFormula(String(raw.invoice_no || 'UNKNOWN').trim());\nconst invoiceDate = String(raw.invoice_date || new Date().toISOString().slice(0, 10));\nconst logicalKey = vendorNorm + '|' + invoiceNo + '|' + invoiceDate;\nconst lines = Array.isArray(raw.lines) ? raw.lines : [];\nlet sumLinesCents = 0;\nlet hallucinationDetected = false;\nconst discrepancies = [];\nconst normalizedLines = [];\nfor (const ln of lines) {\n  const qtyFloat = Number(String(ln.qty_str ?? ln.qty ?? 0).replace(/[,\\s]/g, ''));\n  const qtyMilli = Math.round(qtyFloat * 1000);\n  const unitPriceCents = parseCents(ln.unit_price_str ?? ln.unit_price);\n  const lineTotalCents = parseCents(ln.line_total_str ?? ln.line_total);\n  const expectedLineCents = Math.round((qtyMilli * unitPriceCents) / 1000);\n  const mathDeltaCents = Math.abs(expectedLineCents - lineTotalCents);\n  sumLinesCents += lineTotalCents;\n  const uomNorm = String(ln.uom || 'EA').trim().toUpperCase();\n  const packSize = Math.max(1, Number(ln.pack_size || 1));\n  const normalizedUnitCostCents = Math.round(unitPriceCents / packSize);\n  const skuClean = escFormula(String(ln.sku || 'UNKNOWN').trim().toUpperCase());\n  if (mathDeltaCents > 1) {\n    hallucinationDetected = true;\n    discrepancies.push({ type: 'MATH_HALLUCINATION', sku: skuClean, qty_milli: qtyMilli, unit_price_cents: unitPriceCents, extracted_line_total_cents: lineTotalCents, expected_line_total_cents: expectedLineCents, delta_cents: mathDeltaCents });\n  }\n  const baseCost = baseMap[skuClean + '|' + uomNorm] ?? Number(ln.baseline_unit_cost_cents || 0);\n  let variancePct = null;\n  if (baseCost > 0) {\n    variancePct = Number((((normalizedUnitCostCents - baseCost) / baseCost) * 100).toFixed(2));\n    if (Math.abs(variancePct) > 5) {\n      discrepancies.push({ type: variancePct > 0 ? 'PRICE_CREEP_UP' : 'PRICE_DROP_ANOMALY', sku: skuClean, uom_norm: uomNorm, baseline_unit_cost_cents: baseCost, normalized_unit_cost_cents: normalizedUnitCostCents, variance_pct: variancePct });\n    }\n  }\n  normalizedLines.push({ sku: skuClean, uom_norm: uomNorm, qty_milli: qtyMilli, unit_price_cents: unitPriceCents, normalized_unit_cost_cents: normalizedUnitCostCents, line_total_cents: lineTotalCents, variance_pct: variancePct });\n}\nconst taxCents = parseCents(raw.tax_str ?? raw.tax);\nconst feesCents = parseCents(raw.fees_str ?? raw.fees);\nconst depositCents = parseCents(raw.deposit_str ?? raw.deposit);\nconst grandTotalCents = parseCents(raw.grand_total_str ?? raw.grand_total);\nconst expectedGrandCents = sumLinesCents + taxCents + feesCents + depositCents;\nif (Math.abs(expectedGrandCents - grandTotalCents) > 1) {\n  hallucinationDetected = true;\n  discrepancies.push({ type: 'FOOTER_RECONCILIATION_ERROR', expected_grand_cents: expectedGrandCents, extracted_grand_cents: grandTotalCents });\n}\nlet status = 'AUTO_APPROVED';\nif (hallucinationDetected) status = 'QUARANTINED_MATH_ERROR';\nelse if (discrepancies.length > 0) status = 'NEEDS_REVIEW';\nreturn [{ json: { logical_key: logicalKey, binary_hash: req.binary_hash || '', drive_url: req.drive_url || '', vendor_norm: vendorNorm, invoice_no: invoiceNo, invoice_date: invoiceDate, grand_total_cents: grandTotalCents, hallucinationDetected, status, discrepancies, normalized_lines: normalizedLines, raw_llm_json: raw } }];"
+      },
+      "notes": "Why Code: Deterministic qty_milli fixed-point catch-weight arithmetic (\u00b11c tolerance), credit-note (50.00)->-5000 parsing, footer fee/tax/deposit reconciliation, pack-size UOM normalization, bidirectional \u00b15% 90d baseline check, formula-injection escaping, and strict anti-hallucination quarantine (never auto-corrects LLM numbers)."
+    },
+    {
+      "id": "4fd56143-c34e-4b53-b588-470a32ee9a82",
+      "name": "Save Immutable Audit Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1200,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoice_audits (logical_key, raw_llm_json, discrepancies_json, status) VALUES ($1, $2::jsonb, $3::jsonb, $4) ON CONFLICT (logical_key) DO UPDATE SET discrepancies_json = EXCLUDED.discrepancies_json, status = EXCLUDED.status, updated_at = NOW() RETURNING logical_key, status;",
+        "options": {
+          "queryReplacement": "={{ [$('Catch-Weight Math & \u00b15% Engine').item.json.logical_key, JSON.stringify($('Catch-Weight Math & \u00b15% Engine').item.json.raw_llm_json), JSON.stringify($('Catch-Weight Math & \u00b15% Engine').item.json.discrepancies), $('Catch-Weight Math & \u00b15% Engine').item.json.status === 'AUTO_APPROVED' ? 'AUTO_APPROVED' : ($('Catch-Weight Math & \u00b15% Engine').item.json.hallucinationDetected ? 'QUARANTINED_MATH_ERROR' : 'PENDING_REVIEW')] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "8d739d37-5d28-4d44-bee5-f416c797b1ee",
+      "name": "Return Audit Decision",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1520,
+        320
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "lk",
+              "name": "logical_key",
+              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.logical_key }}",
+              "type": "string"
+            },
+            {
+              "id": "vn",
+              "name": "vendor_norm",
+              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.vendor_norm }}",
+              "type": "string"
+            },
+            {
+              "id": "st",
+              "name": "status",
+              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.status }}",
+              "type": "string"
+            },
+            {
+              "id": "hd",
+              "name": "hallucinationDetected",
+              "value": "={{ Boolean($('Catch-Weight Math & \u00b15% Engine').item.json.hallucinationDetected) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "gt",
+              "name": "grand_total_cents",
+              "value": "={{ Number($('Catch-Weight Math & \u00b15% Engine').item.json.grand_total_cents) }}",
+              "type": "number"
+            },
+            {
+              "id": "ds",
+              "name": "discrepancies",
+              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.discrepancies }}",
+              "type": "array"
+            },
+            {
+              "id": "nl",
+              "name": "normalized_lines",
+              "value": "={{ $('Catch-Weight Math & \u00b15% Engine').item.json.normalized_lines }}",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cc89d041-d2b9-4dfc-ba80-d9a205e6bdd2",
+      "name": "Sticky Note d5f49c82",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        180
+      ],
+      "parameters": {
+        "content": "## 1. 90-Day Rolling Baseline Lookup\n- Queries rolling 90-day normalized unit costs per vendor/SKU/UOM\n- Isolates baseline stats before deterministic math runs",
+        "color": 5,
+        "width": 560,
+        "height": 300
+      }
+    },
+    {
+      "id": "68bf6e6f-a594-46a8-bcad-cd84547862b4",
+      "name": "Sticky Note 895f8657",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        800,
+        180
+      ],
+      "parameters": {
+        "content": "## 2. Deterministic Catch-Weight Math & Anti-Hallucination Guard\n- qty_milli math (\u00b11c), credit-note (50.00)->-5000, footer check & \u00b15% variance\n- Math error sets hallucinationDetected=true & QUARANTINED_MATH_ERROR (no auto-fix)",
+        "color": 4,
+        "width": 920,
+        "height": 300
+      }
+    }
+  ],
+  "connections": {
+    "Receive Raw Extracted Invoice": {
+      "main": [
+        [
+          {
+            "node": "Fetch 90-Day Rolling Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch 90-Day Rolling Baseline": {
+      "main": [
+        [
+          {
+            "node": "Catch-Weight Math & \u00b15% Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catch-Weight Math & \u00b15% Engine": {
+      "main": [
+        [
+          {
+            "node": "Save Immutable Audit Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Immutable Audit Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Return Audit Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "REPLACE_WITH_S2_SW05_WORKFLOW_ID"
+  },
+  "pinData": {}
+}
