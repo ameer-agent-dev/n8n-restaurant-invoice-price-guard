@@ -37,13 +37,13 @@ Restaurant AP SaaS platforms ($300–$500/month per location) still struggle wit
 | — | Normalizing pack-size UOMs and checking bidirectional `|variancePct| > 5%` against the 90-day Postgres rolling baseline |
 | — | Escaping spreadsheet formula prefixes (`^[=+\-@]`) and locking owner review actions atomically |
 
-## Walkthrough With Stage Screenshots
+## Walkthrough With Workflow Overviews
 
-### 1. Multi-Channel Ingestion & Meta Signature Gate (`MW00` Stage 1)
+### 1. Vision Invoice Extractor & Manual Queue Fallback (`SW02`)
 
-![Multi-Channel Ingestion and Meta Signature Gate](assets/02-stage-intake-guardrail.png)
+![Vision Invoice Extractor and Manual Queue Fallback Overview](assets/02-stage-intake-guardrail.png)
 
-Supplier PDFs arriving via Gmail and kitchen delivery photos arriving via WhatsApp are normalized into one structure. WhatsApp `POST` payloads are HMAC-verified against `X-Hub-Signature-256` on the raw request body and acknowledged immediately with `200 OK` so Meta never retries or drops deliveries.
+After `MW00` and `SW01` verify WhatsApp `X-Hub-Signature-256` signatures, drop <25KB logos, and run two-layer binary/logical deduplication, `SW02` checks `pages <= 10` and transcribes PDFs or kitchen photos into raw-string JSON line items (`45s` timeout, 3 retries, dedicated error output). Bank and card patterns are scrubbed before anything leaves the stage, and oversized or unreadable documents route to `Manual_Review_Queue` in Google Drive with an alert instead of guessing.
 
 ### 2. Deterministic Catch-Weight Math & 90-Day Baseline Engine (`SW03`)
 
